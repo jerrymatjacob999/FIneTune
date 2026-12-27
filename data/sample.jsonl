@@ -1,0 +1,10 @@
+{"instruction": "Translate the sentence to French.", "input": "Good morning, how are you?", "output": "Bonjour, comment allez-vous ?"}
+{"instruction": "Summarize the text in one sentence.", "input": "Fine-tuning adapts a pretrained model to a specific task by continuing training on a smaller, task-specific dataset.", "output": "Fine-tuning continues training a pretrained model on task-specific data to specialize it."}
+{"instruction": "What is the capital of Japan?", "input": "", "output": "The capital of Japan is Tokyo."}
+{"instruction": "Write a Python function that returns the square of a number.", "input": "", "output": "def square(x):\n    return x * x"}
+{"messages": [{"role": "system", "content": "You are a concise assistant."}, {"role": "user", "content": "Explain LoRA in one sentence."}, {"role": "assistant", "content": "LoRA fine-tunes a model by training small low-rank matrices added to frozen weights instead of updating all parameters."}]}
+{"messages": [{"role": "user", "content": "Give me three primary colors."}, {"role": "assistant", "content": "Red, blue, and yellow."}]}
+{"instruction": "Classify the sentiment as positive or negative.", "input": "I absolutely loved this movie!", "output": "positive"}
+{"instruction": "Classify the sentiment as positive or negative.", "input": "The service was slow and the food was cold.", "output": "negative"}
+{"instruction": "Convert 5 kilometers to miles.", "input": "", "output": "5 kilometers is about 3.11 miles."}
+{"instruction": "Correct the grammar.", "input": "She don't like apples.", "output": "She doesn't like apples."}

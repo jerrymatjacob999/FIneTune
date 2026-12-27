@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Training outputs and caches
+outputs/
+checkpoints/
+wandb/
+runs/
+.cache/
+
+# Large data files (keep small samples tracked)
+data/*.jsonl
+!data/sample.jsonl

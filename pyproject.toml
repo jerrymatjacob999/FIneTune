@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "finetune"
+version = "0.1.0"
+description = "LoRA fine-tuning of causal language models with Hugging Face transformers + PEFT"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.2",
+    "transformers>=4.44",
+    "peft>=0.12",
+    "datasets>=2.20",
+    "accelerate>=0.33",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+quant = ["bitsandbytes>=0.43"]
+dev = ["pytest>=8.0", "ruff>=0.5"]
+
+[project.scripts]
+finetune-train = "finetune.train:main"
+finetune-eval = "finetune.evaluate:main"
+finetune-generate = "finetune.inference:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
