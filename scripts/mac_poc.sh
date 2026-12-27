@@ -47,8 +47,13 @@ base_model() {
   if [[ -n "${BASE_MODEL:-}" ]]; then echo "$BASE_MODEL"; return; fi
   python -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["model"]["name_or_path"])' "$CONFIG"
 }
-keep_awake() {  # a sleeping Mac stops training: keep it awake while the command runs
-  if command -v caffeinate >/dev/null 2>&1; then caffeinate -i "$@"; else "$@"; fi
+keep_awake() {  # a sleeping Mac stops training: keep it awake until this script exits
+  # caffeinate watches this script's process (-w), so it also covers shell functions.
+  if command -v caffeinate >/dev/null 2>&1 && [[ -z "${CAFFEINATED:-}" ]]; then
+    caffeinate -i -w $$ &
+    CAFFEINATED=1
+  fi
+  "$@"
 }
 need_data() {
   [[ -f "$DATA_DIR/train.jsonl" ]] || { echo "No dataset in $DATA_DIR - run: $0 data ORDERS.zip"; exit 1; }
