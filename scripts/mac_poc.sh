@@ -17,7 +17,7 @@
 #   RAW_DIR     unpacked orders            (data/raw/order_histories_1000)
 #   DATA_DIR    built dataset              (data/oneorder_mac)
 #   OUT_DIR     adapter and results        (outputs/mac-poc-1.5b)
-#   MAX_CHARS   characters per training conversation (20000, ~7k tokens)
+#   MAX_CHARS   characters per training conversation (16000, ~5.5k tokens)
 #   EVAL_LIMIT  questions in the all-task evaluation sample (150)
 #   TRAIN_ARGS  extra config overrides, e.g. "training.num_train_epochs=1"
 set -euo pipefail
@@ -27,7 +27,7 @@ CONFIG=${CONFIG:-configs/mac-poc-1.5b.yaml}
 RAW_DIR=${RAW_DIR:-data/raw/order_histories_1000}
 DATA_DIR=${DATA_DIR:-data/oneorder_mac}
 OUT_DIR=${OUT_DIR:-outputs/mac-poc-1.5b}
-MAX_CHARS=${MAX_CHARS:-20000}
+MAX_CHARS=${MAX_CHARS:-16000}
 EVAL_LIMIT=${EVAL_LIMIT:-150}
 TRAIN_ARGS=${TRAIN_ARGS:-}
 if [[ -n "${BASE_MODEL:-}" ]]; then TRAIN_ARGS="model.name_or_path=$BASE_MODEL $TRAIN_ARGS"; fi
@@ -102,10 +102,21 @@ print(f"{n} order files in {dest / 'orders'}")
 PY
   fi
   [[ -d "$RAW_DIR/orders" ]] || { echo "No orders in $RAW_DIR/orders - pass the zip: $0 data ORDERS.zip"; exit 1; }
-  say "Building the dataset in $DATA_DIR (10 core tasks, one conversation per order)"
+  # Keep the test questions identical once a baseline has been scored on them: a rebuild
+  # uses new fake names, and before/after must be measured on exactly the same questions.
+  local keep_test=""
+  if [[ -f "$DATA_DIR/test.jsonl" && -f "$OUT_DIR/eval_baseline_diag/metrics.json" ]]; then
+    keep_test=$(mktemp)
+    cp "$DATA_DIR/test.jsonl" "$keep_test"
+  fi
+  say "Building the dataset in $DATA_DIR (10 core tasks, up to $MAX_CHARS characters per conversation)"
   # shellcheck disable=SC2086
   python -m finetune.airline.oneorder_build --input "$RAW_DIR" --out "$DATA_DIR" \
     --train-variants 1 --max-chars "$MAX_CHARS" --tasks $CORE_TASKS
+  if [[ -n "$keep_test" ]]; then
+    mv "$keep_test" "$DATA_DIR/test.jsonl"
+    echo "Kept the existing test questions, so the baseline scores stay comparable."
+  fi
 }
 
 # Scores a model on (1) the diagnosis question for every test order and (2) an evenly spread

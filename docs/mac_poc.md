@@ -16,8 +16,8 @@ so the memory use and speed on your machine are estimates until your speed test 
 | Base model | Qwen2.5-1.5B-Instruct | Qwen2.5-7B-Instruct |
 | Weights | bf16 on the Mac GPU | 4-bit (needs an NVIDIA GPU) |
 | Tasks | 10 core tasks | all 15 |
-| Conversations | 1 per order, ≤20k characters (~7k tokens) | 2 per order, ≤36k characters |
-| Training tokens | ~5.6M per epoch, 2 epochs | ~10M per epoch, 3 epochs |
+| Conversations | ≤16k characters, max 6,144 tokens | 2 per order, ≤36k characters |
+| Training tokens | ~6.8M per epoch, 2 epochs | ~10M per epoch, 3 epochs |
 | Config | `configs/mac-poc-1.5b.yaml` | `configs/airline-oneorder-7b-qlora.yaml` |
 
 The 10 core tasks are the diagnosis (`diag_outcome`, `diag_summary`), structure questions
@@ -27,9 +27,16 @@ history) and servicing questions (segment impact, service lookup). The longest-a
 out to keep conversations within the Mac's memory. Add them back with `--tasks` if your
 speed test leaves room.
 
-Each training conversation holds one order followed by its questions and answers. 42 orders
-are too long for the character budget on their own; they are trained on the diagnosis
-question only, so a large order isn't repeated once per question.
+Each training conversation holds one order followed by its questions and answers; when they
+don't fit in 16,000 characters, the order gets a second conversation for the remaining
+questions. 141 orders are too long for the budget on their own; they are trained on the
+diagnosis question only, so a large order isn't repeated once per question. About 12% of
+the training orders (the longest, over ~6,000 tokens) don't fit the 6,144-token limit and
+are skipped; training prints how many.
+
+**Why 6,144 tokens:** the first measurement on a 24 GB M5, at 8,192 tokens, used 6 GB of
+swap and took 10 minutes per training step. Below 6,144, many more orders are lost: at
+4,096, more than half.
 
 **What to expect:** the 1.5B model should learn the order structure and history questions
 well. The diagnosis (which of the 56 scenarios happened) is harder, and a 1.5B model will
@@ -39,14 +46,14 @@ of concept is for.
 ## Memory: why this fits in 24 GB
 
 macOS lets the GPU use only part of the unified memory; on a 24 GB Mac it's roughly 16 GB.
-Estimated use at a 7k-token conversation (the 1.5B model has not been profiled on a Mac):
+Estimated use at a 6k-token conversation (not yet profiled on a Mac; 8k tokens did not fit):
 
 - model weights in bf16: about 3 GB;
 - LoRA adapter and its optimizer state: well under 1 GB;
 - activations, with gradient checkpointing: a few GB.
 
 The largest cost would normally be the vocabulary scores: Qwen scores all 152k vocabulary
-entries at every position, about 4 GB in fp32 for a 7k-token conversation. Training here
+entries at every position, about 3.5 GB in fp32 for a 6k-token conversation. Training here
 only computes them where the loss uses them, the answer tokens, which gives the identical
 loss and gradients (checked in testing) at a fraction of the memory.
 
@@ -92,7 +99,7 @@ training run**. If it runs out of memory, see Troubleshooting.
 scripts/mac_poc.sh train
 ```
 
-The full training: 2 epochs, about 260 steps, with evaluation and a checkpoint every 65
+The full training: 2 epochs, about 340 steps, with evaluation and a checkpoint every 90
 steps. It takes hours; overnight is a good fit. If it stops (you close the lid, press
 Ctrl-C, or the Mac restarts), run the same command again: it continues from the last
 checkpoint. The adapter ends up in `outputs/mac-poc-1.5b/final` (about 70 MB).
@@ -156,22 +163,16 @@ EVAL_LIMIT=50 scripts/mac_poc.sh eval                               # quicker sc
 |---|---|---|
 | `CONFIG` | `configs/mac-poc-1.5b.yaml` | training config |
 | `BASE_MODEL` | from the config | base model for every step |
-| `MAX_CHARS` | `20000` | character budget per training conversation (used by `data`) |
+| `MAX_CHARS` | `16000` | character budget per training conversation (used by `data`) |
 | `EVAL_LIMIT` | `150` | questions in the all-task sample |
 | `TRAIN_ARGS` | | extra config overrides, `key=value` separated by spaces |
 | `RAW_DIR`, `DATA_DIR`, `OUT_DIR` | `data/raw/...`, `data/oneorder_mac`, `outputs/mac-poc-1.5b` | folders |
 
 ## Troubleshooting
 
-**Out of memory** (`MPS backend out of memory`) in the speed test or training: make
-conversations shorter, rebuild, and train again:
-
-```bash
-MAX_CHARS=16000 scripts/mac_poc.sh data
-TRAIN_ARGS="data.max_length=6144" scripts/mac_poc.sh speedtest
-```
-
-If that still doesn't fit, use the 0.5B model, setting `BASE_MODEL` for every step
+**Out of memory, or very slow** (`MPS backend out of memory`, or Activity Monitor's Memory tab
+shows red memory pressure or several GB of swap during the speed test): close other large
+apps (browsers with many tabs, Docker) and test again. If it still swaps, use the 0.5B model, setting `BASE_MODEL` for every step
 (`baseline`, `speedtest`, `train`, `eval`, `ask`), with its own output folder:
 
 ```bash
@@ -179,7 +180,6 @@ export BASE_MODEL=Qwen/Qwen2.5-0.5B-Instruct OUT_DIR=outputs/mac-poc-0.5b
 scripts/mac_poc.sh speedtest
 ```
 
-Closing other large apps (browsers with many tabs, Docker) also frees memory.
 
 **Training is much slower than the speed test estimate:** check that the Mac isn't
 throttling on battery, and that the training output starts with `device: mps`. If it says
