@@ -16,3 +16,8 @@ runs/
 # Large data files (keep small samples tracked)
 data/*.jsonl
 !data/sample.jsonl
+
+# Airline order data: real orders contain personal data and must never be committed.
+data/raw/
+data/airline/
+data/synthetic/

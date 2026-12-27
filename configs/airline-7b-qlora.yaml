@@ -1,0 +1,48 @@
+# Airline order model: 7B instruct base, 4-bit QLoRA. Fits a 24 GB GPU (RTX 4090 / A10G /
+# L4); faster on A100/H100. Build data first with `airline-build-data`.
+#
+# Swap the base for any chat model with a long context, e.g. meta-llama/Llama-3.1-8B-Instruct
+# (gated) or a newer Qwen release; adjust lora.target_modules if its layer names differ.
+
+model:
+  name_or_path: Qwen/Qwen2.5-7B-Instruct
+  load_in_4bit: true
+  torch_dtype: bfloat16
+  trust_remote_code: false
+
+lora:
+  r: 32
+  alpha: 64
+  dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+data:
+  train_file: data/airline/train.jsonl
+  eval_file: data/airline/val.jsonl
+  max_length: 6144          # check chars_p95 in data/airline/stats.json (~3 chars/token)
+  overlength: drop
+  train_on_prompt: false    # learn the answers, not the order JSON
+
+training:
+  output_dir: outputs/airline-7b
+  num_train_epochs: 2
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  gradient_accumulation_steps: 16
+  gradient_checkpointing: true
+  learning_rate: 1.0e-4
+  lr_scheduler_type: cosine
+  warmup_ratio: 0.03
+  weight_decay: 0.0
+  bf16: true
+  optim: paged_adamw_8bit
+  logging_steps: 10
+  eval_strategy: steps
+  eval_steps: 200
+  save_strategy: steps
+  save_steps: 200
+  save_total_limit: 3
+  load_best_model_at_end: true
+  metric_for_best_model: eval_loss
+  seed: 42
+  report_to: none

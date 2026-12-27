@@ -5,6 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 
+def _dtype_kwarg() -> str:
+    """`torch_dtype` was renamed to `dtype` in transformers 4.56."""
+    import transformers
+
+    major, minor = (int(x) for x in transformers.__version__.split(".")[:2])
+    return "dtype" if (major, minor) >= (4, 56) else "torch_dtype"
+
+
 def _dtype(name: str | None):
     import torch
 
@@ -33,7 +41,7 @@ def load_model(model_cfg: dict[str, Any], lora_cfg: dict[str, Any] | None = None
 
     dtype = _dtype(model_cfg.get("torch_dtype"))
     kwargs: dict[str, Any] = {
-        "torch_dtype": dtype,
+        _dtype_kwarg(): dtype,
         "trust_remote_code": model_cfg.get("trust_remote_code", False),
     }
     if model_cfg.get("load_in_4bit"):
@@ -73,7 +81,7 @@ def load_for_inference(base: str, adapter: str | None = None, merge: bool = Fals
     """Load a base model and optionally attach (and merge) a trained LoRA adapter."""
     from transformers import AutoModelForCausalLM
 
-    model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=_dtype("auto"))
+    model = AutoModelForCausalLM.from_pretrained(base, **{_dtype_kwarg(): _dtype("auto")})
     if adapter:
         from peft import PeftModel
 

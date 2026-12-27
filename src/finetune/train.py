@@ -25,10 +25,18 @@ def build_training_args(train_cfg: dict):
     from transformers import TrainingArguments
 
     cfg = dict(train_cfg)
-    # `evaluation_strategy` was renamed to `eval_strategy`; support either transformers version.
     params = inspect.signature(TrainingArguments.__init__).parameters
+    # Keep configs working across transformers 4.x and 5.x renames.
     if "eval_strategy" in cfg and "eval_strategy" not in params:
         cfg["evaluation_strategy"] = cfg.pop("eval_strategy")
+    if "warmup_ratio" in cfg and "warmup_ratio" not in params:
+        # transformers 5 takes a float in [0, 1) in warmup_steps as a ratio of total steps.
+        ratio = cfg.pop("warmup_ratio")
+        if not cfg.get("warmup_steps"):
+            cfg["warmup_steps"] = ratio
+    unknown = sorted(k for k in cfg if k not in params)
+    if unknown:
+        raise ValueError(f"Unknown training options for this transformers version: {unknown}")
     return TrainingArguments(**cfg)
 
 
@@ -49,6 +57,10 @@ def main(argv=None):
     if eval_ds is None:
         train_cfg["eval_strategy"] = "no"
     model = load_model(cfg["model"], cfg.get("lora"))
+    if train_cfg.get("gradient_checkpointing"):
+        train_cfg.setdefault("gradient_checkpointing_kwargs", {"use_reentrant": False})
+        if hasattr(model, "enable_input_require_grads"):
+            model.enable_input_require_grads()  # needed for LoRA + checkpointing
 
     output_dir = Path(train_cfg["output_dir"])
     output_dir.mkdir(parents=True, exist_ok=True)

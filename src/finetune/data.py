@@ -100,19 +100,32 @@ def load_datasets(data_cfg: dict[str, Any], tokenizer: Any, seed: int = 42):
         parts = train.train_test_split(test_size=split, seed=seed)
         train, evaluation = parts["train"], parts["test"]
 
+    max_length = data_cfg.get("max_length", 512)
+    # "drop" (default) skips examples longer than max_length; truncating would cut off the
+    # response, which is the part the model learns from. "truncate" keeps the old behaviour.
+    drop = data_cfg.get("overlength", "drop") == "drop"
+
     def _tok(rec):
         return tokenize_record(
             rec,
             tokenizer,
-            max_length=data_cfg.get("max_length", 512),
+            max_length=10**9 if drop else max_length,
             train_on_prompt=data_cfg.get("train_on_prompt", False),
         )
 
-    train = train.map(_tok, remove_columns=train.column_names, desc="Tokenizing train")
+    def _prepare(ds, name):
+        ds = ds.map(_tok, remove_columns=ds.column_names, desc=f"Tokenizing {name}")
+        if drop:
+            before = len(ds)
+            ds = ds.filter(lambda r: len(r["input_ids"]) <= max_length)
+            if len(ds) < before:
+                print(f"[data] dropped {before - len(ds)}/{before} {name} examples longer than "
+                      f"max_length={max_length}")
+        return ds
+
+    train = _prepare(train, "train")
     if evaluation is not None:
-        evaluation = evaluation.map(
-            _tok, remove_columns=evaluation.column_names, desc="Tokenizing eval"
-        )
+        evaluation = _prepare(evaluation, "eval")
     return train, evaluation
 
 

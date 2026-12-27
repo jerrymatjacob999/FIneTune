@@ -4,6 +4,32 @@ LoRA / QLoRA fine-tuning of causal language models with Hugging Face
 `transformers` and `peft`. Train an adapter from a JSONL dataset, evaluate its
 perplexity, generate with it, or merge it into a standalone model.
 
+It includes a pipeline for an **airline retailing model** that understands
+orders in detail (offers and orders, ONE Order / NDC concepts) and is trained from
+your own order-history JSON. The short version is below; the full guide is
+[docs/airline.md](docs/airline.md).
+
+## Airline order model: quick start
+
+```bash
+# 1. See the structure of your data (field paths only, no values)
+airline-profile data/raw/orders.json --out docs/my_order_profile.md
+
+# 2. Map your JSON to the canonical order: copy and edit the example adapter
+cp adapters/example_order_history_adapter.py adapters/my_oms.py
+
+# 3. Build train/val/test examples (pseudonymized, split by order)
+airline-build-data --input data/raw/orders.json --adapter adapters/my_oms.py:adapt --out data/airline
+
+# 4. Train, then score on held-out orders
+finetune-train --config configs/airline-7b-qlora.yaml
+airline-eval --base Qwen/Qwen2.5-7B-Instruct --adapter outputs/airline-7b/final --data data/airline/test.jsonl
+```
+
+To try the whole pipeline without real data, generate synthetic orders first
+(`airline-synth --n 1000 --out data/synthetic/orders.jsonl`) and build with
+`--input data/synthetic/orders.jsonl`.
+
 ## Setup
 
 ```bash
@@ -65,7 +91,11 @@ finetune-generate --base HuggingFaceTB/SmolLM2-135M-Instruct --adapter outputs/d
 
 ```
 configs/default.yaml   training config (model, LoRA, data, TrainingArguments)
+configs/airline-*.yaml airline order model configs (1.5B LoRA, 7B QLoRA)
 data/sample.jsonl      small example dataset
+adapters/              adapters mapping your order JSON to the canonical model
+examples/airline/      synthetic sample orders, training records, profile
+docs/airline.md        airline pipeline guide and canonical schema reference
 src/finetune/
   config.py            YAML loading + --set overrides
   data.py              record formatting, tokenization, label masking, collator
@@ -73,6 +103,15 @@ src/finetune/
   train.py             training entry point
   evaluate.py          loss/perplexity evaluation
   inference.py         generation and adapter merging
+  airline/
+    schema.py          canonical order model, derived values, consistency checks
+    adapters.py        raw JSON loading, adapter resolution, event grouping
+    schema_profile.py  value-free structure profile of raw data
+    anonymize.py       pseudonymization of personal data
+    synthetic.py       synthetic order + history generator
+    tasks.py           task generators (Q&A, history, servicing, extraction, validation)
+    build.py           dataset builder
+    scoring.py, evaluate.py   per-task evaluation
 tests/                 unit tests (no model download needed)
 ```
 
