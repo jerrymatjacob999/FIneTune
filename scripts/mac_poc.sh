@@ -9,6 +9,7 @@
 #   scripts/mac_poc.sh train                 5. full training (hours; rerun to resume)
 #   scripts/mac_poc.sh eval                  6. score the fine-tuned model, compare with baseline
 #   scripts/mac_poc.sh compare                  (print the comparison again)
+#   scripts/mac_poc.sh stop                     (from another window: stop a stuck step)
 #   scripts/mac_poc.sh ask [ORDER.json]      7. ask your model questions about an order
 #
 # Settings (environment variables, all optional):
@@ -203,6 +204,21 @@ cmd_ask() {
   python -m finetune.airline.ask --base "$(base_model)" --adapter "$OUT_DIR/final" --order "$order"
 }
 
+cmd_stop() {
+  local pattern="finetune\.(train|airline\.)"
+  if ! pgrep -f "$pattern" >/dev/null; then echo "Nothing running."; return; fi
+  pgrep -fl "$pattern"
+  pkill -INT -f "$pattern" || true          # like Ctrl-C: lets training stop cleanly
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    pgrep -f "$pattern" >/dev/null || { echo "Stopped."; return; }
+    sleep 3
+  done
+  echo "Still running after 30 s; forcing it to stop."
+  pkill -KILL -f "$pattern" || true
+  sleep 1
+  pgrep -f "$pattern" >/dev/null && echo "Could not stop it - restart the Mac." || echo "Stopped."
+}
+
 case "${1:-}" in
   setup) cmd_setup ;;
   data) shift; cmd_data "$@" ;;
@@ -211,6 +227,7 @@ case "${1:-}" in
   train) cmd_train ;;
   eval) cmd_eval ;;
   compare) compare ;;
+  stop) cmd_stop ;;
   ask) shift; cmd_ask "$@" ;;
-  *) sed -n '2,22p' "$0"; exit 1 ;;
+  *) sed -n '2,23p' "$0"; exit 1 ;;
 esac
