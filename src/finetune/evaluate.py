@@ -27,11 +27,12 @@ def main(argv=None):
     import torch
 
     from .data import IGNORE_INDEX, PaddingCollator, tokenize_record
+    from .device import best_device
     from .model import load_for_inference, load_tokenizer
 
     tokenizer = load_tokenizer({"name_or_path": args.adapter or args.base})
     model = load_for_inference(args.base, args.adapter)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = best_device()
     model.to(device)
 
     with open(args.data, encoding="utf-8") as f:

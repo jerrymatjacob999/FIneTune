@@ -257,3 +257,12 @@ def test_profile_has_no_values():
     rows = profile([EXAMPLE_RAW])
     md = to_markdown(rows, 1)
     assert "`travelers[].firstName`" in md and "Priya" not in md
+
+
+def test_spread_sample_covers_whole_list():
+    from finetune.airline.evaluate import spread_sample
+
+    rows = list(range(100))
+    assert spread_sample(rows, 4) == [0, 25, 50, 75]
+    assert spread_sample(rows, 500) == rows
+    assert spread_sample(rows, None) == rows

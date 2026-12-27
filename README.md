@@ -37,6 +37,18 @@ finetune-train --config configs/airline-oneorder-7b-qlora.yaml
 airline-eval --base Qwen/Qwen2.5-7B-Instruct --adapter outputs/oneorder-7b/final --data data/oneorder/test.jsonl --tasks diag_outcome
 ```
 
+**On an Apple Silicon Mac (free proof of concept):** `scripts/mac_poc.sh` trains a 1.5B
+model on the Mac GPU, compares it with the base model and lets you ask it about orders.
+See [docs/mac_poc.md](docs/mac_poc.md):
+
+```bash
+scripts/mac_poc.sh setup
+scripts/mac_poc.sh data ~/Downloads/synthetic_order_histories_1000.zip
+scripts/mac_poc.sh baseline && scripts/mac_poc.sh speedtest
+scripts/mac_poc.sh train && scripts/mac_poc.sh eval
+scripts/mac_poc.sh ask
+```
+
 To try the whole pipeline without real data, generate synthetic orders first
 (`airline-synth --n 1000 --out data/synthetic/orders.jsonl`) and build with
 `--input data/synthetic/orders.jsonl`.
@@ -103,17 +115,21 @@ finetune-generate --base HuggingFaceTB/SmolLM2-135M-Instruct --adapter outputs/d
 ```
 configs/default.yaml   training config (model, LoRA, data, TrainingArguments)
 configs/airline-*.yaml airline order model configs (1.5B LoRA, 7B QLoRA, ONE Order 7B)
+configs/mac-poc-1.5b.yaml  ONE Order proof of concept on an Apple Silicon Mac
+scripts/mac_poc.sh     Mac proof of concept: setup, data, baseline, train, eval, ask
 data/sample.jsonl      small example dataset
 adapters/              adapters mapping your order JSON to the canonical model
 examples/airline/      synthetic sample orders, training records, profile
 examples/oneorder/     a rendered change-log order and a training conversation
 docs/airline.md        airline pipeline guide and canonical schema reference
 docs/airline_oneorder.md  guide for ONE Order change-log data with scenario labels
+docs/mac_poc.md        guide for the Mac proof of concept
 src/finetune/
   config.py            YAML loading + --set overrides
   data.py              record formatting, tokenization (incl. multi-turn), label masking
+  device.py            accelerator selection (NVIDIA GPU, Apple Silicon GPU, CPU)
   model.py             model/tokenizer loading, 4-bit quantization, LoRA
-  train.py             training entry point
+  train.py             training entry point (answer-only logits, resume, speed estimate)
   evaluate.py          loss/perplexity evaluation
   inference.py         generation and adapter merging
   airline/
@@ -129,6 +145,7 @@ src/finetune/
     oneorder_tasks.py  diagnosis / structure / history / servicing tasks
     oneorder_build.py  builder: labels, pseudonymization, stratified split,
                        multi-turn conversations, scenario-marker stripping
+    ask.py             ask a model questions about one order file
 tests/                 unit tests (no model download needed)
 ```
 

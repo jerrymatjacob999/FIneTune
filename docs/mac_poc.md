@@ -1,0 +1,216 @@
+# Proof of concept on an Apple Silicon Mac
+
+This trains a small airline order model on your own Mac, for free, from the 1,000 labelled
+ONE Order histories. You go through every step of a real fine-tuning project: build the
+data, measure the base model, fine-tune it, measure it again, then ask it questions about
+orders.
+
+It is set up for an **Apple Silicon Mac with 24 GB of memory** (M1 or later). Everything
+below has been run end to end on Linux with a tiny test model. It has not been run on a Mac,
+so the memory use and speed on your machine are estimates until your speed test measures them.
+
+## What gets trained
+
+| | Mac proof of concept | Full model (cloud GPU) |
+|---|---|---|
+| Base model | Qwen2.5-1.5B-Instruct | Qwen2.5-7B-Instruct |
+| Weights | bf16 on the Mac GPU | 4-bit (needs an NVIDIA GPU) |
+| Tasks | 10 core tasks | all 15 |
+| Conversations | 1 per order, ≤20k characters (~7k tokens) | 2 per order, ≤36k characters |
+| Training tokens | ~5.6M per epoch, 2 epochs | ~10M per epoch, 3 epochs |
+| Config | `configs/mac-poc-1.5b.yaml` | `configs/airline-oneorder-7b-qlora.yaml` |
+
+The 10 core tasks are the diagnosis (`diag_outcome`, `diag_summary`), structure questions
+(passengers, itinerary, tickets, payments), history questions (status at a version, status
+history) and servicing questions (segment impact, service lookup). The longest-answer tasks
+(full order item, per-passenger services, fare rules, version log, version diffs) are left
+out to keep conversations within the Mac's memory. Add them back with `--tasks` if your
+speed test leaves room.
+
+Each training conversation holds one order followed by its questions and answers. 42 orders
+are too long for the character budget on their own; they are trained on the diagnosis
+question only, so a large order isn't repeated once per question.
+
+**What to expect:** the 1.5B model should learn the order structure and history questions
+well. The diagnosis (which of the 56 scenarios happened) is harder, and a 1.5B model will
+score lower there than 7B would. Comparing before and after per task is what this proof
+of concept is for.
+
+## Memory: why this fits in 24 GB
+
+macOS lets the GPU use only part of the unified memory; on a 24 GB Mac it's roughly 16 GB.
+Estimated use at a 7k-token conversation (the 1.5B model has not been profiled on a Mac):
+
+- model weights in bf16: about 3 GB;
+- LoRA adapter and its optimizer state: well under 1 GB;
+- activations, with gradient checkpointing: a few GB.
+
+The largest cost would normally be the vocabulary scores: Qwen scores all 152k vocabulary
+entries at every position, about 4 GB in fp32 for a 7k-token conversation. Training here
+only computes them where the loss uses them, the answer tokens, which gives the identical
+loss and gradients (checked in testing) at a fraction of the memory.
+
+## Steps
+
+All commands run from the repository folder in Terminal. Each step prints what it does.
+Steps that take long keep the Mac awake (`caffeinate`); keep it plugged in.
+
+```bash
+scripts/mac_poc.sh setup
+```
+
+Creates `.venv` and installs PyTorch, transformers, peft and datasets (about 3 GB). Check
+that the last line says `Mac GPU (MPS) available: True`. Python 3.10 or newer is needed:
+if `python3 --version` shows an older one, install a newer Python first, for example from
+python.org.
+
+```bash
+scripts/mac_poc.sh data ~/Downloads/synthetic_order_histories_1000.zip
+```
+
+Unpacks the zip into `data/raw/order_histories_1000` and builds the dataset in
+`data/oneorder_mac`. Names and other personal details are replaced with pseudonyms. Orders
+are split 806 / 97 / 97 for train / validation / test, with every scenario in each split.
+Both folders are git-ignored, so the order data is never committed.
+
+```bash
+scripts/mac_poc.sh baseline
+```
+
+Scores the untrained base model: the diagnosis question on all 97 test orders, plus 150
+questions spread across all tasks and test orders. These are the "before" numbers. The
+first run downloads the model (about 3 GB) from Hugging Face. Rough estimate: under an hour.
+
+```bash
+scripts/mac_poc.sh speedtest
+```
+
+Runs 10 training steps and prints the measured time per step and an **estimate for the full
+training run**. If it runs out of memory, see Troubleshooting.
+
+```bash
+scripts/mac_poc.sh train
+```
+
+The full training: 2 epochs, about 260 steps, with evaluation and a checkpoint every 65
+steps. It takes hours; overnight is a good fit. If it stops (you close the lid, press
+Ctrl-C, or the Mac restarts), run the same command again: it continues from the last
+checkpoint. The adapter ends up in `outputs/mac-poc-1.5b/final` (about 70 MB).
+
+```bash
+scripts/mac_poc.sh eval
+```
+
+Scores the fine-tuned model on the same questions as the baseline and prints a comparison:
+
+```
+Diagnosis (n=97)              base   tuned
+  outcome_accuracy            ...     ...
+  category_accuracy           ...     ...
+  scenario_id_accuracy        ...     ...
+
+All-task sample (exact)       base   tuned    (f1 base / tuned)
+  diag_outcome                ...     ...
+  oo_passengers               ...     ...
+  ...
+```
+
+`exact` is the share of answers that match exactly; `f1` gives partial credit for
+partly right lists and JSON. The answers themselves are in
+`outputs/mac-poc-1.5b/eval_tuned_sample/predictions.jsonl`, and reading a few is the best
+way to see what the model learned. `scripts/mac_poc.sh compare` prints the table again.
+
+```bash
+scripts/mac_poc.sh ask
+scripts/mac_poc.sh ask data/raw/order_histories_1000/orders/SOME_ORDER.json
+```
+
+Ask your model questions about an order. Without a file it picks one of the held-out test
+orders, which the model never saw in training. Press Enter on an empty line for the
+diagnosis question; type `exit` to stop. Follow-up questions build on the conversation,
+the way the training conversations do. Questions phrased like the training ones work
+best, for example:
+
+- `List the passengers. Return a JSON list.`
+- `List the tickets with passenger, status and coupon statuses. Return a JSON list.`
+- `Write a short summary of this booking and what happened to it.`
+- `What was the order status after version 2?`
+
+For scripting there is also the command behind it:
+
+```bash
+airline-ask --base Qwen/Qwen2.5-1.5B-Instruct --adapter outputs/mac-poc-1.5b/final \
+    --order ORDER.json --question "List the passengers. Return a JSON list."
+```
+
+## Settings
+
+The script takes optional environment variables, for example:
+
+```bash
+TRAIN_ARGS="training.num_train_epochs=1" scripts/mac_poc.sh train   # shorter run
+EVAL_LIMIT=50 scripts/mac_poc.sh eval                               # quicker scoring
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CONFIG` | `configs/mac-poc-1.5b.yaml` | training config |
+| `BASE_MODEL` | from the config | base model for every step |
+| `MAX_CHARS` | `20000` | character budget per training conversation (used by `data`) |
+| `EVAL_LIMIT` | `150` | questions in the all-task sample |
+| `TRAIN_ARGS` | | extra config overrides, `key=value` separated by spaces |
+| `RAW_DIR`, `DATA_DIR`, `OUT_DIR` | `data/raw/...`, `data/oneorder_mac`, `outputs/mac-poc-1.5b` | folders |
+
+## Troubleshooting
+
+**Out of memory** (`MPS backend out of memory`) in the speed test or training: make
+conversations shorter, rebuild, and train again:
+
+```bash
+MAX_CHARS=16000 scripts/mac_poc.sh data
+TRAIN_ARGS="data.max_length=6144" scripts/mac_poc.sh speedtest
+```
+
+If that still doesn't fit, use the 0.5B model, setting `BASE_MODEL` for every step
+(`baseline`, `speedtest`, `train`, `eval`, `ask`), with its own output folder:
+
+```bash
+export BASE_MODEL=Qwen/Qwen2.5-0.5B-Instruct OUT_DIR=outputs/mac-poc-0.5b
+scripts/mac_poc.sh speedtest
+```
+
+Closing other large apps (browsers with many tabs, Docker) also frees memory.
+
+**Training is much slower than the speed test estimate:** check that the Mac isn't
+throttling on battery, and that the training output starts with `device: mps`. If it says
+`cpu`, PyTorch can't see the Mac GPU: rerun `scripts/mac_poc.sh setup` and check its last line.
+
+**`NotImplementedError` for an MPS operation:** the script already lets PyTorch run
+unsupported operations on the CPU (`PYTORCH_ENABLE_MPS_FALLBACK=1`). If you run the Python
+commands directly, set that variable yourself.
+
+**The base model can't be downloaded:** the first run fetches it from huggingface.co.
+Check your network connection; no account is needed for the Qwen2.5 models.
+
+## Optional: use the model in Ollama or LM Studio
+
+`airline-ask` is the simplest way to use the model, because it renders the order exactly as
+in training. To load it in Ollama or LM Studio instead, merge the adapter into the base model
+and convert it to GGUF with [llama.cpp](https://github.com/ggml-org/llama.cpp) (not tested
+here):
+
+```bash
+finetune-generate --base Qwen/Qwen2.5-1.5B-Instruct --adapter outputs/mac-poc-1.5b/final \
+    --merge-to outputs/mac-poc-1.5b/merged
+python llama.cpp/convert_hf_to_gguf.py outputs/mac-poc-1.5b/merged \
+    --outfile outputs/mac-poc-1.5b/airline-1.5b.gguf --outtype q8_0
+```
+
+Those apps send raw text to the model, so you have to paste in the order as rendered for
+training (`airline-ask --show-order` prints it) and use the system prompt from
+`src/finetune/airline/oneorder_tasks.py`.
+
+## Moving to the full 7B model later
+
+The same data pipeline and code train the 7B model on a cloud GPU. Only the config and data
+settings change; see [airline_oneorder.md](airline_oneorder.md).

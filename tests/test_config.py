@@ -33,3 +33,12 @@ def test_overrides_do_not_mutate_input():
 def test_bad_override_raises():
     with pytest.raises(ValueError):
         apply_overrides({}, ["no_equals_sign"])
+
+
+def test_yaml_no_is_a_strategy_name():
+    pytest.importorskip("transformers")
+    from finetune.train import build_training_args
+
+    args = build_training_args({"output_dir": "/tmp/x", "save_strategy": False,
+                                "eval_strategy": False, "report_to": "none"})
+    assert str(args.save_strategy).lower().endswith("no")

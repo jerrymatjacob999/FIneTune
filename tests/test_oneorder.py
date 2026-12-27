@@ -245,3 +245,10 @@ def test_non_travelling_contact_name_is_pseudonymized(raw):
     rec = anonymize_record({"file": "f", "raw": raw, "label": {}}, Anonymizer("salt"))
     text = json.dumps(rec)
     assert "Vikram" not in text and "Mehta" not in text
+
+
+def test_order_larger_than_budget_is_not_repeated(raw):
+    view = OrderView(raw, LABEL)
+    rng = random.Random(0)
+    convs = conversations(render(raw), view, task_items(view, rng, None), rng, 100)
+    assert len(convs) == 1 and convs[0]["tasks"] == ["diag_outcome"]

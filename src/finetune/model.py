@@ -16,10 +16,10 @@ def _dtype_kwarg() -> str:
 def _dtype(name: str | None):
     import torch
 
+    from .device import auto_dtype
+
     if name in (None, "auto"):
-        if torch.cuda.is_available():
-            return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-        return torch.float32
+        return auto_dtype()
     return getattr(torch, name)
 
 
@@ -44,6 +44,8 @@ def load_model(model_cfg: dict[str, Any], lora_cfg: dict[str, Any] | None = None
         _dtype_kwarg(): dtype,
         "trust_remote_code": model_cfg.get("trust_remote_code", False),
     }
+    if model_cfg.get("attn_implementation"):
+        kwargs["attn_implementation"] = model_cfg["attn_implementation"]
     if model_cfg.get("load_in_4bit"):
         from transformers import BitsAndBytesConfig
 

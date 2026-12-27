@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# Proof of concept on an Apple Silicon Mac: fine-tune a 1.5B model on the 1,000 labelled
+# airline orders, measure it against the base model, and ask it questions about orders.
+#
+#   scripts/mac_poc.sh setup                 1. create .venv and install (once, ~3 GB)
+#   scripts/mac_poc.sh data ORDERS.zip       2. unpack the orders and build the dataset
+#   scripts/mac_poc.sh baseline              3. score the untrained base model
+#   scripts/mac_poc.sh speedtest             4. 10 training steps -> estimated full training time
+#   scripts/mac_poc.sh train                 5. full training (hours; rerun to resume)
+#   scripts/mac_poc.sh eval                  6. score the fine-tuned model, compare with baseline
+#   scripts/mac_poc.sh compare                  (print the comparison again)
+#   scripts/mac_poc.sh ask [ORDER.json]      7. ask your model questions about an order
+#
+# Settings (environment variables, all optional):
+#   CONFIG      training config            (configs/mac-poc-1.5b.yaml)
+#   BASE_MODEL  base model for every step  (from CONFIG)
+#   RAW_DIR     unpacked orders            (data/raw/order_histories_1000)
+#   DATA_DIR    built dataset              (data/oneorder_mac)
+#   OUT_DIR     adapter and results        (outputs/mac-poc-1.5b)
+#   MAX_CHARS   characters per training conversation (20000, ~7k tokens)
+#   EVAL_LIMIT  questions in the all-task evaluation sample (150)
+#   TRAIN_ARGS  extra config overrides, e.g. "training.num_train_epochs=1"
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+CONFIG=${CONFIG:-configs/mac-poc-1.5b.yaml}
+RAW_DIR=${RAW_DIR:-data/raw/order_histories_1000}
+DATA_DIR=${DATA_DIR:-data/oneorder_mac}
+OUT_DIR=${OUT_DIR:-outputs/mac-poc-1.5b}
+MAX_CHARS=${MAX_CHARS:-20000}
+EVAL_LIMIT=${EVAL_LIMIT:-150}
+TRAIN_ARGS=${TRAIN_ARGS:-}
+if [[ -n "${BASE_MODEL:-}" ]]; then TRAIN_ARGS="model.name_or_path=$BASE_MODEL $TRAIN_ARGS"; fi
+CORE_TASKS="diag_outcome diag_summary oo_passengers oo_itinerary oo_tickets oo_payments
+ver_state_at ver_status_history svc_segment_impact svc_lookup"
+
+if [[ -f .venv/bin/activate && -z "${VIRTUAL_ENV:-}" ]]; then
+  # shellcheck disable=SC1091
+  source .venv/bin/activate
+fi
+export PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}"
+export PYTORCH_ENABLE_MPS_FALLBACK=1  # run any op the Mac GPU lacks on the CPU instead of failing
+export TOKENIZERS_PARALLELISM=false
+
+say() { printf '\n=== %s ===\n' "$*"; }
+base_model() {
+  if [[ -n "${BASE_MODEL:-}" ]]; then echo "$BASE_MODEL"; return; fi
+  python -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["model"]["name_or_path"])' "$CONFIG"
+}
+keep_awake() {  # a sleeping Mac stops training: keep it awake while the command runs
+  if command -v caffeinate >/dev/null 2>&1; then caffeinate -i "$@"; else "$@"; fi
+}
+need_data() {
+  [[ -f "$DATA_DIR/train.jsonl" ]] || { echo "No dataset in $DATA_DIR - run: $0 data ORDERS.zip"; exit 1; }
+}
+need_adapter() {
+  [[ -d "$OUT_DIR/final" ]] || { echo "No trained adapter in $OUT_DIR/final - run: $0 train"; exit 1; }
+}
+
+cmd_setup() {
+  say "Checking the machine"
+  if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
+    echo "Warning: this is not an Apple Silicon Mac; training will not use a Mac GPU."
+  fi
+  python3 -c 'import sys; assert sys.version_info >= (3, 10), f"Python 3.10+ needed, found {sys.version.split()[0]}"'
+  say "Creating .venv and installing (PyTorch, transformers, peft, datasets)"
+  python3 -m venv .venv
+  # shellcheck disable=SC1091
+  source .venv/bin/activate
+  pip install --upgrade pip
+  pip install -e ".[dev]"
+  python -c 'import torch; print("torch", torch.__version__, "| Mac GPU (MPS) available:", torch.backends.mps.is_available())'
+}
+
+cmd_data() {
+  local zip=${1:-}
+  if [[ -n "$zip" ]]; then
+    say "Unpacking $zip into $RAW_DIR"
+    python - "$zip" "$RAW_DIR" <<'PY'
+import sys, zipfile
+from pathlib import Path
+zip_path, dest = sys.argv[1], Path(sys.argv[2])
+dest.mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(zip_path) as z:
+    for member in z.infolist():
+        target = (dest / member.filename).resolve()
+        if dest.resolve() not in target.parents and target != dest.resolve():
+            sys.exit(f"Refusing to extract {member.filename!r}: path leaves {dest}")
+    z.extractall(dest)
+if not (dest / "orders").is_dir():  # zip with a single top-level folder
+    inner = [p for p in dest.iterdir() if (p / "orders").is_dir()]
+    if len(inner) == 1:
+        for p in inner[0].iterdir():
+            p.rename(dest / p.name)
+n = len(list((dest / "orders").glob("*.json")))
+print(f"{n} order files in {dest / 'orders'}")
+PY
+  fi
+  [[ -d "$RAW_DIR/orders" ]] || { echo "No orders in $RAW_DIR/orders - pass the zip: $0 data ORDERS.zip"; exit 1; }
+  say "Building the dataset in $DATA_DIR (10 core tasks, one conversation per order)"
+  # shellcheck disable=SC2086
+  python -m finetune.airline.oneorder_build --input "$RAW_DIR" --out "$DATA_DIR" \
+    --train-variants 1 --max-chars "$MAX_CHARS" --tasks $CORE_TASKS
+}
+
+# Scores a model on (1) the diagnosis question for every test order and (2) an evenly spread
+# sample of EVAL_LIMIT questions across all tasks. $1 = output prefix, $2.. = extra flags.
+score() {
+  local prefix=$1; shift
+  say "Diagnosis on all test orders"
+  python -m finetune.airline.evaluate --base "$(base_model)" "$@" --data "$DATA_DIR/test.jsonl" \
+    --tasks diag_outcome --batch-size 2 --max-new-tokens 128 --out "$OUT_DIR/${prefix}_diag"
+  say "Sample of $EVAL_LIMIT questions across all tasks"
+  python -m finetune.airline.evaluate --base "$(base_model)" "$@" --data "$DATA_DIR/test.jsonl" \
+    --limit "$EVAL_LIMIT" --batch-size 2 --max-new-tokens 512 --out "$OUT_DIR/${prefix}_sample"
+}
+
+cmd_baseline() {
+  need_data
+  say "Scoring the untrained base model (the 'before' numbers)"
+  keep_awake score eval_baseline
+}
+
+cmd_speedtest() {
+  need_data
+  say "Speed test: 10 training steps (no evaluation)"
+  # shellcheck disable=SC2086
+  keep_awake python -m finetune.train --config "$CONFIG" --set training.max_steps=10 \
+    "training.output_dir=$OUT_DIR-speedtest" data.eval_file=null training.save_strategy=no \
+    $TRAIN_ARGS
+}
+
+cmd_train() {
+  need_data
+  say "Training (resumes from the last checkpoint if a previous run was stopped)"
+  # shellcheck disable=SC2086
+  keep_awake python -m finetune.train --config "$CONFIG" --resume \
+    --set "training.output_dir=$OUT_DIR" $TRAIN_ARGS
+}
+
+cmd_eval() {
+  need_data
+  need_adapter
+  say "Scoring the fine-tuned model (the 'after' numbers)"
+  keep_awake score eval_tuned --adapter "$OUT_DIR/final"
+  compare
+}
+
+compare() {
+  say "Base model vs fine-tuned"
+  python - "$OUT_DIR" <<'PY'
+import json, sys
+from pathlib import Path
+out = Path(sys.argv[1])
+def load(name):
+    p = out / name / "metrics.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+def cell(v):
+    return f"{v:8.2f}" if isinstance(v, (int, float)) else "       -"
+bd, td = load("eval_baseline_diag").get("diagnosis", {}), load("eval_tuned_diag").get("diagnosis", {})
+title = f"Diagnosis (n={td.get('n', bd.get('n', '?'))})"
+print(f"{title:26s}{'base':>8s}{'tuned':>8s}")
+for key in ("outcome_accuracy", "category_accuracy", "scenario_id_accuracy"):
+    print(f"  {key:24s}{cell(bd.get(key))}{cell(td.get(key))}")
+bs, ts = load("eval_baseline_sample"), load("eval_tuned_sample")
+tasks = sorted(set(bs.get("by_task", {})) | set(ts.get("by_task", {})))
+if tasks:
+    print(f"\n{'All-task sample (exact)':26s}{'base':>8s}{'tuned':>8s}    (f1 base / tuned)")
+    for t in tasks:
+        b, n = bs.get("by_task", {}).get(t, {}), ts.get("by_task", {}).get(t, {})
+        print(f"  {t:24s}{cell(b.get('exact'))}{cell(n.get('exact'))}"
+              f"    ({cell(b.get('f1')).strip()} / {cell(n.get('f1')).strip()})")
+if not bd:
+    print("\n(run 'baseline' to fill in the base column)")
+print(f"\nPredictions to read through: {out}/eval_tuned_sample/predictions.jsonl")
+PY
+}
+
+cmd_ask() {
+  need_adapter
+  local order=${1:-}
+  if [[ -z "$order" ]]; then  # default: the first held-out test order
+    order=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["test"][0])' "$DATA_DIR/split_orders.json")
+    order="$RAW_DIR/orders/$order"
+    echo "No order given; using held-out test order $order"
+  fi
+  python -m finetune.airline.ask --base "$(base_model)" --adapter "$OUT_DIR/final" --order "$order"
+}
+
+case "${1:-}" in
+  setup) cmd_setup ;;
+  data) shift; cmd_data "$@" ;;
+  baseline) cmd_baseline ;;
+  speedtest) cmd_speedtest ;;
+  train) cmd_train ;;
+  eval) cmd_eval ;;
+  compare) compare ;;
+  ask) shift; cmd_ask "$@" ;;
+  *) sed -n '2,22p' "$0"; exit 1 ;;
+esac

@@ -214,6 +214,11 @@ def conversations(
         if b < a:
             items[a], items[b] = items[b], items[a]
     base = len(SYSTEM_PROMPT) + len(order_text)
+    if base > max_chars:
+        # The order alone fills the budget: one conversation with the diagnosis only, rather
+        # than repeating a huge order once per question.
+        diag = [e for e in items if e[0] == "diag_outcome"]
+        items = diag or items[:1]
     convs, current, size = [], [], base
     for entry in items:
         _name, _cat, item = entry
@@ -273,16 +278,19 @@ def build(
     stats: dict[str, Any] = {
         "orders": len(records),
         "anonymized": anonymize,
+        "max_chars": max_chars,
         "stripped_marker_keys": sorted(strip),
         "splits": {},
     }
     for split, indices in splits.items():
         rng = random.Random(f"{seed}-{split}")
         examples = []
+        oversized = 0
         for i in indices:
             rec = records[i]
             view = OrderView(rec["raw"], rec["label"], strip)
             order_text = render(rec["raw"], strip)
+            oversized += len(SYSTEM_PROMPT) + len(order_text) > max_chars
             if split == "test":
                 examples += single_turn_records(order_text, view, task_items(view, rng, tasks))
             else:
@@ -299,6 +307,7 @@ def build(
         stats["splits"][split] = {
             "orders": len(indices),
             "records": len(examples),
+            "orders_over_budget": oversized if split != "test" else 0,
             "scenarios": len({records[i]["label"].get("scenarioId") for i in indices}),
             "chars_p50": chars[len(chars) // 2],
             "chars_p95": chars[int(len(chars) * 0.95)],
@@ -365,6 +374,12 @@ def main(argv=None):
             f"{split:5s}: {s['orders']} orders, {s['scenarios']} scenarios -> {s['records']} "
             f"records (chars p50={s['chars_p50']}, p95={s['chars_p95']}, max={s['chars_max']}; "
             f"~{s['est_tokens_total'] / 1e6:.1f}M tokens)"
+            + (
+                f"; {s['orders_over_budget']} orders larger than --max-chars got the "
+                "diagnosis question only"
+                if s["orders_over_budget"]
+                else ""
+            )
         )
 
 

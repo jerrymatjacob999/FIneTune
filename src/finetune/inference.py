@@ -33,6 +33,7 @@ def main(argv=None):
     import torch
 
     from .data import format_alpaca, format_chat
+    from .device import best_device
     from .model import load_for_inference, load_tokenizer
 
     tokenizer = load_tokenizer({"name_or_path": args.adapter or args.base})
@@ -58,7 +59,7 @@ def main(argv=None):
                                    "output": ""})
 
     model = load_for_inference(args.base, args.adapter)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = best_device()
     model.to(device)
 
     inputs = tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(device)

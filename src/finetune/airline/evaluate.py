@@ -51,12 +51,13 @@ def score_records(records: list[dict]) -> tuple[list[dict], dict]:
 def generate_predictions(records, base, adapter, batch_size, max_new_tokens):
     import torch
 
+    from ..device import best_device
     from ..model import load_for_inference, load_tokenizer
 
     tok = load_tokenizer({"name_or_path": adapter or base})
     tok.padding_side = "left"
     model = load_for_inference(base, adapter)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = best_device()
     model.to(device)
     for i in range(0, len(records), batch_size):
         batch = records[i : i + batch_size]
@@ -77,6 +78,14 @@ def generate_predictions(records, base, adapter, batch_size, max_new_tokens):
     return records
 
 
+def spread_sample(records: list, limit: int | None) -> list:
+    """Evenly spaced subset, so a sample covers many orders and tasks, not the first few."""
+    if limit is None or limit >= len(records):
+        return records
+    step = len(records) / limit
+    return [records[int(i * step)] for i in range(limit)]
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--base", help="Base model name or path")
@@ -85,7 +94,8 @@ def main(argv=None):
     p.add_argument("--predictions", default=None, help="Score this predictions file instead")
     p.add_argument("--tasks", nargs="*", default=None,
                    help="Only evaluate these tasks, e.g. --tasks diag_outcome")
-    p.add_argument("--limit", type=int, default=None)
+    p.add_argument("--limit", type=int, default=None,
+                   help="Score an evenly spread sample of this many records")
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--max-new-tokens", type=int, default=1024)
     p.add_argument("--out", default="outputs/airline/eval")
@@ -101,7 +111,7 @@ def main(argv=None):
             records = [json.loads(line) for line in f if line.strip()]
         if args.tasks:
             records = [r for r in records if r["task"] in set(args.tasks)]
-        records = records[: args.limit]
+        records = spread_sample(records, args.limit)
         records = generate_predictions(
             records, args.base, args.adapter, args.batch_size, args.max_new_tokens
         )

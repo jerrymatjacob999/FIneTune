@@ -153,3 +153,7 @@ ids are kept.
   QLoRA on an A100 (rough estimate).
 - The full test set is about 6M prompt tokens of generation, so start with
   `--tasks diag_outcome` or `--limit`.
+- `--limit N` scores an evenly spread sample of N test questions, covering most orders
+  and tasks.
+- On an Apple Silicon Mac, see [mac_poc.md](mac_poc.md): a 1.5B model with the 10 core
+  tasks and one conversation per order.
