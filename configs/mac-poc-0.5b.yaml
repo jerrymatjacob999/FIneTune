@@ -1,0 +1,51 @@
+# Quick proof of concept on an Apple Silicon Mac: the default of scripts/mac_poc.sh.
+# Qwen2.5-0.5B-Instruct + LoRA in bf16 on the Mac GPU, 1 epoch over the 10 core tasks.
+# Sized after measuring a 24 GB M5: the 1.5B model at 6144 tokens averaged 11 min/step as
+# memory built up (62 h for 2 epochs). 0.5B needs about a third of the work per step.
+# For the larger model: CONFIG=configs/mac-poc-1.5b.yaml scripts/mac_poc.sh ...
+
+model:
+  name_or_path: Qwen/Qwen2.5-0.5B-Instruct
+  load_in_4bit: false
+  torch_dtype: bfloat16       # weights in bf16 on the Mac GPU; LoRA weights stay in fp32
+  attn_implementation: sdpa
+  trust_remote_code: false
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+data:
+  train_file: data/oneorder_mac/train.jsonl
+  eval_file: data/oneorder_mac/val.jsonl
+  max_length: 6144            # keeps ~88% of training orders
+  overlength: drop
+  train_on_prompt: false
+
+training:
+  output_dir: outputs/mac-poc-0.5b
+  num_train_epochs: 1
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  gradient_accumulation_steps: 8
+  gradient_checkpointing: true
+  torch_empty_cache_steps: 1  # free cached GPU memory every step: stops memory building up
+  learning_rate: 2.0e-4
+  lr_scheduler_type: cosine
+  warmup_ratio: 0.05
+  weight_decay: 0.0
+  bf16: false                 # no mixed-precision autocast: the weights are already bf16
+  optim: adamw_torch
+  dataloader_pin_memory: false
+  logging_steps: 5
+  eval_strategy: steps        # ~170 steps: evaluate and checkpoint halfway and at the end
+  eval_steps: 85              # (checkpoints let `scripts/mac_poc.sh train` resume after a stop)
+  save_strategy: steps
+  save_steps: 85
+  save_total_limit: 2
+  load_best_model_at_end: true
+  metric_for_best_model: eval_loss
+  seed: 42
+  report_to: none

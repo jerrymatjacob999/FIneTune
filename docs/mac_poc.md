@@ -13,12 +13,19 @@ so the memory use and speed on your machine are estimates until your speed test 
 
 | | Mac proof of concept | Full model (cloud GPU) |
 |---|---|---|
-| Base model | Qwen2.5-1.5B-Instruct | Qwen2.5-7B-Instruct |
+| Base model | Qwen2.5-0.5B-Instruct (1.5B optional) | Qwen2.5-7B-Instruct |
 | Weights | bf16 on the Mac GPU | 4-bit (needs an NVIDIA GPU) |
 | Tasks | 10 core tasks | all 15 |
 | Conversations | ≤16k characters, max 6,144 tokens | 2 per order, ≤36k characters |
-| Training tokens | ~6.8M per epoch, 2 epochs | ~10M per epoch, 3 epochs |
-| Config | `configs/mac-poc-1.5b.yaml` | `configs/airline-oneorder-7b-qlora.yaml` |
+| Training tokens | ~6.8M, 1 epoch | ~10M per epoch, 3 epochs |
+| Config | `configs/mac-poc-0.5b.yaml` (default) | `configs/airline-oneorder-7b-qlora.yaml` |
+
+**Why 0.5B by default:** on a 24 GB M5 the 1.5B model took about 3 minutes per training step
+at first, then slowed to 27 minutes as memory built up, an estimated 62 hours for 2 epochs.
+The 0.5B model needs about a third of the work per step, and the configs now free cached GPU
+memory after every step. The 1.5B model is still available:
+`CONFIG=configs/mac-poc-1.5b.yaml` in front of each command (results go to
+`outputs/mac-poc-1.5b`).
 
 The 10 core tasks are the diagnosis (`diag_outcome`, `diag_summary`), structure questions
 (passengers, itinerary, tickets, payments), history questions (status at a version, status
@@ -38,8 +45,8 @@ are skipped; training prints how many.
 swap and took 10 minutes per training step. Below 6,144, many more orders are lost: at
 4,096, more than half.
 
-**What to expect:** the 1.5B model should learn the order structure and history questions
-well. The diagnosis (which of the 56 scenarios happened) is harder, and a 1.5B model will
+**What to expect:** the small model should learn the order structure and history questions
+well. The diagnosis (which of the 56 scenarios happened) is harder, and a small model will
 score lower there than 7B would. Comparing before and after per task is what this proof
 of concept is for.
 
@@ -99,10 +106,10 @@ training run**. If it runs out of memory, see Troubleshooting.
 scripts/mac_poc.sh train
 ```
 
-The full training: 2 epochs, about 340 steps, with evaluation and a checkpoint every 90
-steps. It takes hours; overnight is a good fit. If it stops (you close the lid, press
+The full training: 1 epoch, about 170 steps, with evaluation and a checkpoint halfway and
+at the end. It takes hours; overnight is a good fit. If it stops (you close the lid, press
 Ctrl-C, or the Mac restarts), run the same command again: it continues from the last
-checkpoint. The adapter ends up in `outputs/mac-poc-1.5b/final` (about 70 MB).
+checkpoint. The adapter ends up in `outputs/mac-poc-0.5b/final` (about 35 MB).
 
 ```bash
 scripts/mac_poc.sh eval
@@ -124,7 +131,7 @@ All-task sample (exact)       base   tuned    (f1 base / tuned)
 
 `exact` is the share of answers that match exactly; `f1` gives partial credit for
 partly right lists and JSON. The answers themselves are in
-`outputs/mac-poc-1.5b/eval_tuned_sample/predictions.jsonl`, and reading a few is the best
+`outputs/mac-poc-0.5b/eval_tuned_sample/predictions.jsonl`, and reading a few is the best
 way to see what the model learned. `scripts/mac_poc.sh compare` prints the table again.
 
 ```bash
@@ -146,7 +153,7 @@ best, for example:
 For scripting there is also the command behind it:
 
 ```bash
-airline-ask --base Qwen/Qwen2.5-1.5B-Instruct --adapter outputs/mac-poc-1.5b/final \
+airline-ask --base Qwen/Qwen2.5-0.5B-Instruct --adapter outputs/mac-poc-0.5b/final \
     --order ORDER.json --question "List the passengers. Return a JSON list."
 ```
 
@@ -161,25 +168,23 @@ EVAL_LIMIT=50 scripts/mac_poc.sh eval                               # quicker sc
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CONFIG` | `configs/mac-poc-1.5b.yaml` | training config |
+| `CONFIG` | `configs/mac-poc-0.5b.yaml` | training config (`configs/mac-poc-1.5b.yaml` for the larger model) |
 | `BASE_MODEL` | from the config | base model for every step |
 | `MAX_CHARS` | `16000` | character budget per training conversation (used by `data`) |
 | `EVAL_LIMIT` | `150` | questions in the all-task sample |
 | `TRAIN_ARGS` | | extra config overrides, `key=value` separated by spaces |
-| `RAW_DIR`, `DATA_DIR`, `OUT_DIR` | `data/raw/...`, `data/oneorder_mac`, `outputs/mac-poc-1.5b` | folders |
+| `RAW_DIR`, `DATA_DIR`, `OUT_DIR` | `data/raw/...`, `data/oneorder_mac`, from the config | folders |
 
 ## Troubleshooting
 
 **Out of memory, or very slow** (`MPS backend out of memory`, or Activity Monitor's Memory tab
 shows red memory pressure or several GB of swap during the speed test): close other large
-apps (browsers with many tabs, Docker) and test again. If it still swaps, use the 0.5B model, setting `BASE_MODEL` for every step
-(`baseline`, `speedtest`, `train`, `eval`, `ask`), with its own output folder:
+apps (browsers with many tabs, Docker) and test again. If it still swaps with the 0.5B
+model, make conversations shorter (this skips more of the longest orders):
+`TRAIN_ARGS="data.max_length=5120" scripts/mac_poc.sh speedtest`.
 
-```bash
-export BASE_MODEL=Qwen/Qwen2.5-0.5B-Instruct OUT_DIR=outputs/mac-poc-0.5b
-scripts/mac_poc.sh speedtest
-```
-
+**Ctrl-C doesn't stop a step:** while the Mac is swapping, Python can take minutes to notice.
+Open a second Terminal window, `cd ~/FIneTune`, and run `scripts/mac_poc.sh stop`.
 
 **Training is much slower than the speed test estimate:** check that the Mac isn't
 throttling on battery, and that the training output starts with `device: mps`. If it says
@@ -200,10 +205,10 @@ and convert it to GGUF with [llama.cpp](https://github.com/ggml-org/llama.cpp) (
 here):
 
 ```bash
-finetune-generate --base Qwen/Qwen2.5-1.5B-Instruct --adapter outputs/mac-poc-1.5b/final \
-    --merge-to outputs/mac-poc-1.5b/merged
-python llama.cpp/convert_hf_to_gguf.py outputs/mac-poc-1.5b/merged \
-    --outfile outputs/mac-poc-1.5b/airline-1.5b.gguf --outtype q8_0
+finetune-generate --base Qwen/Qwen2.5-0.5B-Instruct --adapter outputs/mac-poc-0.5b/final \
+    --merge-to outputs/mac-poc-0.5b/merged
+python llama.cpp/convert_hf_to_gguf.py outputs/mac-poc-0.5b/merged \
+    --outfile outputs/mac-poc-0.5b/airline-0.5b.gguf --outtype q8_0
 ```
 
 Those apps send raw text to the model, so you have to paste in the order as rendered for

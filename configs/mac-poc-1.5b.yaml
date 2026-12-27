@@ -1,4 +1,6 @@
-# Proof of concept on an Apple Silicon Mac (tested target: 24 GB unified memory).
+# Larger proof of concept on an Apple Silicon Mac. Measured on a 24 GB M5: ~3 min/step at
+# first, slowing to ~11 min/step as memory built up (before torch_empty_cache_steps was set).
+# Use it with: CONFIG=configs/mac-poc-1.5b.yaml scripts/mac_poc.sh ...
 # Qwen2.5-1.5B-Instruct + LoRA in bf16 on the Mac GPU (MPS). No 4-bit: bitsandbytes needs
 # an NVIDIA GPU. Build the matching data first (one conversation per order, ~8k tokens max):
 #   scripts/mac_poc.sh data   (10 core tasks, conversations up to 16000 characters)
@@ -32,6 +34,7 @@ training:
   per_device_eval_batch_size: 1
   gradient_accumulation_steps: 8
   gradient_checkpointing: true
+  torch_empty_cache_steps: 1  # free cached GPU memory every step: stops memory building up
   learning_rate: 2.0e-4
   lr_scheduler_type: cosine
   warmup_ratio: 0.05

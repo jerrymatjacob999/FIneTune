@@ -37,7 +37,7 @@ finetune-train --config configs/airline-oneorder-7b-qlora.yaml
 airline-eval --base Qwen/Qwen2.5-7B-Instruct --adapter outputs/oneorder-7b/final --data data/oneorder/test.jsonl --tasks diag_outcome
 ```
 
-**On an Apple Silicon Mac (free proof of concept):** `scripts/mac_poc.sh` trains a 1.5B
+**On an Apple Silicon Mac (free proof of concept):** `scripts/mac_poc.sh` trains a 0.5B
 model on the Mac GPU, compares it with the base model and lets you ask it about orders.
 See [docs/mac_poc.md](docs/mac_poc.md):
 
@@ -115,7 +115,7 @@ finetune-generate --base HuggingFaceTB/SmolLM2-135M-Instruct --adapter outputs/d
 ```
 configs/default.yaml   training config (model, LoRA, data, TrainingArguments)
 configs/airline-*.yaml airline order model configs (1.5B LoRA, 7B QLoRA, ONE Order 7B)
-configs/mac-poc-1.5b.yaml  ONE Order proof of concept on an Apple Silicon Mac
+configs/mac-poc-*.yaml ONE Order proof of concept on an Apple Silicon Mac (0.5B default, 1.5B)
 scripts/mac_poc.sh     Mac proof of concept: setup, data, baseline, train, eval, ask
 data/sample.jsonl      small example dataset
 adapters/              adapters mapping your order JSON to the canonical model

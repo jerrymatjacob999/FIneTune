@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proof of concept on an Apple Silicon Mac: fine-tune a 1.5B model on the 1,000 labelled
+# Proof of concept on an Apple Silicon Mac: fine-tune a small model on the 1,000 labelled
 # airline orders, measure it against the base model, and ask it questions about orders.
 #
 #   scripts/mac_poc.sh setup                 1. create .venv and install (once, ~3 GB)
@@ -13,21 +13,20 @@
 #   scripts/mac_poc.sh ask [ORDER.json]      7. ask your model questions about an order
 #
 # Settings (environment variables, all optional):
-#   CONFIG      training config            (configs/mac-poc-1.5b.yaml)
+#   CONFIG      training config            (configs/mac-poc-0.5b.yaml; larger: mac-poc-1.5b.yaml)
 #   BASE_MODEL  base model for every step  (from CONFIG)
 #   RAW_DIR     unpacked orders            (data/raw/order_histories_1000)
 #   DATA_DIR    built dataset              (data/oneorder_mac)
-#   OUT_DIR     adapter and results        (outputs/mac-poc-1.5b)
+#   OUT_DIR     adapter and results        (from CONFIG: outputs/mac-poc-0.5b)
 #   MAX_CHARS   characters per training conversation (16000, ~5.5k tokens)
 #   EVAL_LIMIT  questions in the all-task evaluation sample (150)
 #   TRAIN_ARGS  extra config overrides, e.g. "training.num_train_epochs=1"
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-CONFIG=${CONFIG:-configs/mac-poc-1.5b.yaml}
+CONFIG=${CONFIG:-configs/mac-poc-0.5b.yaml}
 RAW_DIR=${RAW_DIR:-data/raw/order_histories_1000}
 DATA_DIR=${DATA_DIR:-data/oneorder_mac}
-OUT_DIR=${OUT_DIR:-outputs/mac-poc-1.5b}
 MAX_CHARS=${MAX_CHARS:-16000}
 EVAL_LIMIT=${EVAL_LIMIT:-150}
 TRAIN_ARGS=${TRAIN_ARGS:-}
@@ -44,9 +43,18 @@ export PYTORCH_ENABLE_MPS_FALLBACK=1  # run any op the Mac GPU lacks on the CPU 
 export TOKENIZERS_PARALLELISM=false
 
 say() { printf '\n=== %s ===\n' "$*"; }
+config_value() {  # config_value model.name_or_path
+  python -c 'import sys, yaml
+value = yaml.safe_load(open(sys.argv[1]))
+for key in sys.argv[2].split("."):
+    value = value[key]
+print(value)' "$CONFIG" "$1"
+}
+# (before `setup` has installed Python packages this can fail; setup doesn't need OUT_DIR)
+OUT_DIR=${OUT_DIR:-$(config_value training.output_dir 2>/dev/null || echo outputs/mac-poc)}
 base_model() {
   if [[ -n "${BASE_MODEL:-}" ]]; then echo "$BASE_MODEL"; return; fi
-  python -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["model"]["name_or_path"])' "$CONFIG"
+  config_value model.name_or_path
 }
 keep_awake() {  # a sleeping Mac stops training: keep it awake until this script exits
   # caffeinate watches this script's process (-w), so it also covers shell functions.
