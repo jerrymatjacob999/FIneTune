@@ -1,0 +1,20 @@
+ORDER TEST_ORD_1 | owner AX | point of sale IN | created 2026-05-01T10:00:00.000Z via WEB by web | current version 3 | locked False
+
+CURRENT STATE (after version 3):
+{"individuals":[{"id":"IND1","individualTypeCode":"ADT","age":40,"givenName":"Asha","surname":"Rao","surnameEnglish":"Rao","profileId":"PR1001","loyaltyProgramAccount":[{"programCode":"AXCLUB","accountNumber":"AX123456789","tierLevel":"GOLD"}]}],"contacts":[{"id":"CON1","refs":["IND1"],"fullName":"Asha Rao","emailAddress":[{"emailAddress":"asha.rao@mail.test","emailEnabledInd":true}],"phone":[{"countryDialingCode":"91","phoneNumber":"9876543210"}]}],"products":[{"id":"PRD1","productType":"FLIGHT","productSubType":"JOURNEY","child":["PRD2"]},{"id":"PRD2","productType":"FLIGHT","productSubType":"SEGMENT","attributeExtensions":{"cancelledInd":true,"cancellationReasonCode":"WEATHER"},"productAttributes":{"categorySpecificAttributes":{"dep":{"scheduledDateTime":"2026-06-01T08:00:00.000+00:00","locationCode":"COK"},"arrival":{"scheduledDateTime":"2026-06-01T11:00:00.000+00:00","locationCode":"DXB"}},"productSpecificAttributes":{"marketingCarrierInfo":{"carrierCode":"AX","marketingCarrierNumberText":"100"}}}},{"id":"PRD3","productType":"SEAT","productSubType":"WINDOW","parent":["PRD2"]},{"id":"PRD4","productType":"SERVICE","productCategory":"COMPENSATION","productSubType":"CASH_REFUND"}],"orderItems":[{"id":"OI1","orderItemStatus":"CANCELLED","price":{"baseAmount":{"amount":260.0,"currencyCode":"USD"},"tax":[{"baseAmount":{"amount":40.0,"currencyCode":"USD"},"taxCode":"IN"}]},"serviceItems":[{"id":"SI1","refs":["IND1","PRD2"],"serviceStatus":"CANCELLED"},{"id":"SI2","refs":["IND1","PRD3"],"serviceStatus":"CANCELLED"},{"id":"SI3","refs":["IND1","PRD4"],"serviceStatus":"FULFILLED","attributeExtensions":{"refundAmount":{"amount":300.0,"currencyCode":"USD"},"uniqueFingerprintInd":true}}]}],"orderRules":[{"id":"RUL1","refs":["FC1"],"typeOfRestriction":"CHANGE","allowedModificationInd":true,"feeAmount":{"amount":50.0,"currencyCode":"USD"}}],"fareComponents":[{"id":"FC1","refs":["OI1"],"fareBasis":"YOWIN"}],"orderBalances":[{"id":"BAL1","refs":["OI1"],"totalOwed":300.0,"totalPaid":300.0,"outstandingBalanceAmount":0.0,"owedCurrency":"USD"}],"tickets":[{"id":"TKT1","refs":["IND1"],"ticketNumber":"1571234567890","ticketStatus":"REFUNDED","coupons":[{"couponNumber":1,"flightNumber":"AX100","couponStatus":"OPEN"}]}],"paymentFunctions":[{"id":"PAY1","refs":["OI1"],"paymentPurpose":"ORDER_PAYMENT","paymentMethodType":"CARD","paymentAmount":{"amount":300.0,"currencyCode":"USD"},"paymentStatus":"SETTLED","authorizationCode":"X12345"}]}
+
+CHANGE HISTORY:
+v1 2026-05-01T10:00:00.000Z CREATE
+v2 2026-05-20T09:00:00.000Z MODIFY
+  PRD2.attributeExtensions.cancelledInd: - -> true
+  PRD2.attributeExtensions.cancellationReasonCode: - -> WEATHER
+  OI1.orderItemStatus: ACTIVE -> CANCELLED
+  SI1.serviceStatus: CONFIRMED -> CANCELLED
+  SI2.serviceStatus: CONFIRMED -> CANCELLED
+  TKT1.ticketStatus: ISSUED -> REFUND_PENDING
+  note NOTE1 [OPERATIONAL] 2026-05-20T09:00:00.000Z agent-a: AX100 cancelled. Asha Rao asked for a refund; call back on 9876543210.
+v3 2026-05-25T09:00:00.000Z MODIFY
+  + PRD4 added
+  + SI3 added to OI1
+  TKT1.ticketStatus: REFUND_PENDING -> REFUNDED
+  note NOTE2 [OPERATIONAL] 2026-05-25T09:00:00.000Z agent-b: Refund of USD 300.00 completed.

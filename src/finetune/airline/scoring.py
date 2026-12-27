@@ -77,6 +77,15 @@ def score_answer(pred: str, gold: str, answer_type: str, facts: list[str] | None
             "exact": exact,
             "f1": 1.0 if exact else f1(_atoms(pred_obj), _atoms(gold_obj)),
         }
+    if answer_type == "label":
+
+        def clean(t):
+            return t.strip().strip("`\"'. ").upper()
+
+        ok = (
+            clean(pred) == clean(gold) or clean(gold) in re.findall(r"[A-Z_]{3,}", pred.upper())[:1]
+        )
+        return {"valid": bool(pred.strip()), "exact": ok, "f1": float(ok)}
     if answer_type in ("money", "number"):
         p, g = first_number(pred), first_number(gold)
         ok = p is not None and g is not None and abs(p - g) <= 0.01

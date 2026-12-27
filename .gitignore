@@ -21,3 +21,4 @@ data/*.jsonl
 data/raw/
 data/airline/
 data/synthetic/
+data/oneorder*/

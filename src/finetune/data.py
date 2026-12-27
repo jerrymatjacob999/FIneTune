@@ -41,9 +41,7 @@ def format_chat(record: dict[str, Any], tokenizer: Any) -> tuple[str, str]:
     history, last = messages[:-1], messages[-1]
 
     if getattr(tokenizer, "chat_template", None):
-        prompt = tokenizer.apply_chat_template(
-            history, tokenize=False, add_generation_prompt=True
-        )
+        prompt = tokenizer.apply_chat_template(history, tokenize=False, add_generation_prompt=True)
     else:
         prompt = "".join(f"<|{m['role']}|>\n{m['content']}\n" for m in history)
         prompt += "<|assistant|>\n"
@@ -58,12 +56,59 @@ def split_record(record: dict[str, Any], tokenizer: Any) -> tuple[str, str]:
     raise ValueError(f"Unrecognized record format with keys: {sorted(record)}")
 
 
+def _render_chat(
+    messages: list[dict[str, str]], tokenizer: Any, add_generation_prompt: bool
+) -> str:
+    if getattr(tokenizer, "chat_template", None):
+        return tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=add_generation_prompt
+        )
+    text = "".join(f"<|{m['role']}|>\n{m['content']}\n" for m in messages)
+    return text + ("<|assistant|>\n" if add_generation_prompt else "")
+
+
+def tokenize_conversation(
+    record: dict[str, Any], tokenizer: Any, max_length: int, train_on_prompt: bool = False
+) -> dict[str, list[int]]:
+    """Tokenize a multi-turn chat and train on EVERY assistant turn.
+
+    The text is built incrementally from the chat template: for each assistant message,
+    the template's prompt up to that turn is context (masked unless ``train_on_prompt``)
+    and the rest of the turn, including its end-of-turn token, is learned.
+    """
+    messages = record["messages"]
+    input_ids: list[int] = []
+    labels: list[int] = []
+    done = ""
+    for i, message in enumerate(messages):
+        if message["role"] != "assistant":
+            continue
+        prompt = _render_chat(messages[:i], tokenizer, add_generation_prompt=True)
+        full = _render_chat(messages[: i + 1], tokenizer, add_generation_prompt=False)
+        if not prompt.startswith(done) or not full.startswith(prompt):
+            raise ValueError(
+                "The chat template does not render conversations as growing prefixes; "
+                "multi-turn training needs a template that does (e.g. ChatML, Llama 3)."
+            )
+        context = tokenizer(prompt[len(done) :], add_special_tokens=False)["input_ids"]
+        answer = tokenizer(full[len(prompt) :], add_special_tokens=False)["input_ids"]
+        if not getattr(tokenizer, "chat_template", None) and tokenizer.eos_token_id is not None:
+            answer = answer + [tokenizer.eos_token_id]
+        input_ids += context + answer
+        labels += (list(context) if train_on_prompt else [IGNORE_INDEX] * len(context)) + answer
+        done = full
+    input_ids, labels = input_ids[:max_length], labels[:max_length]
+    return {"input_ids": input_ids, "attention_mask": [1] * len(input_ids), "labels": labels}
+
+
 def tokenize_record(
     record: dict[str, Any],
     tokenizer: Any,
     max_length: int,
     train_on_prompt: bool = False,
 ) -> dict[str, list[int]]:
+    if "messages" in record and sum(m["role"] == "assistant" for m in record["messages"]) > 1:
+        return tokenize_conversation(record, tokenizer, max_length, train_on_prompt)
     prompt, response = split_record(record, tokenizer)
     prompt_ids = tokenizer(prompt, add_special_tokens=False)["input_ids"]
     response_ids = tokenizer(response, add_special_tokens=False)["input_ids"]
@@ -119,8 +164,10 @@ def load_datasets(data_cfg: dict[str, Any], tokenizer: Any, seed: int = 42):
             before = len(ds)
             ds = ds.filter(lambda r: len(r["input_ids"]) <= max_length)
             if len(ds) < before:
-                print(f"[data] dropped {before - len(ds)}/{before} {name} examples longer than "
-                      f"max_length={max_length}")
+                print(
+                    f"[data] dropped {before - len(ds)}/{before} {name} examples longer than "
+                    f"max_length={max_length}"
+                )
         return ds
 
     train = _prepare(train, "train")

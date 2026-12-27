@@ -1,0 +1,49 @@
+{
+  "orderId": "TEST_ORD_1",
+  "orderSummary": "One-way booking for Asha Rao on AX100 from COK to DXB. The flight was cancelled and Asha Rao was refunded USD 300.00 on time.",
+  "changeGroup": [{"changeOperationGroup": [
+    {"orderVersionNumber": 1, "distributionChainList": [], "changeOperation": [{"changeTypeCode": "CREATE", "new": {"order": {
+      "orderId": "TEST_ORD_1", "ownerCode": "AX", "pointOfSale": "IN", "orderVersionNumber": 1, "orderLockInd": false,
+      "attributeExtensions": null,
+      "createdInfo": {"entityType": "AUDIT_INFO", "userId": "web", "channelCode": "WEB", "dateTime": "2026-05-01T10:00:00.000Z"},
+      "lastModifiedInfo": {"entityType": "AUDIT_INFO", "dateTime": "2026-05-01T10:00:00.000Z"},
+      "individuals": [{"entityId": 1, "entityType": "INDIVIDUAL", "individualTypeCode": "ADT", "age": 40, "givenName": "Asha", "surname": "Rao", "surnameEnglish": "Rao", "profileId": "PR1001",
+                       "loyaltyProgramAccount": [{"programCode": "AXCLUB", "accountNumber": "AX123456789", "tierLevel": "GOLD"}], "attributeExtensions": null}],
+      "contacts": [{"entityId": 1, "entityType": "CONTACT", "relationships": [{"entityRefType": "INDIVIDUAL", "entityRefIds": [1]}], "fullName": "Asha Rao",
+                    "emailAddress": [{"emailAddress": "asha.rao@mail.test", "emailEnabledInd": true}], "phone": [{"countryDialingCode": "91", "phoneNumber": "9876543210"}]}],
+      "products": [
+        {"entityId": 1, "entityType": "PRODUCT", "productType": "FLIGHT", "productSubType": "JOURNEY", "productRelationships": [{"productRefIds": [2], "relationshipType": "CHILD"}]},
+        {"entityId": 2, "entityType": "PRODUCT", "productType": "FLIGHT", "productSubType": "SEGMENT", "attributeExtensions": null,
+         "productAttributes": {"categorySpecificAttributes": {"dep": {"scheduledDateTime": "2026-06-01T08:00:00.000+00:00", "locationCode": "COK"}, "arrival": {"scheduledDateTime": "2026-06-01T11:00:00.000+00:00", "locationCode": "DXB"}},
+                               "productSpecificAttributes": {"marketingCarrierInfo": {"carrierCode": "AX", "marketingCarrierNumberText": "100"}}}},
+        {"entityId": 3, "entityType": "PRODUCT", "productType": "SEAT", "productSubType": "WINDOW", "productRelationships": [{"productRefIds": [2], "relationshipType": "PARENT"}]}],
+      "orderItems": [{"entityId": 1, "entityType": "ORDER_ITEM", "orderItemStatus": "ACTIVE",
+                      "price": {"baseAmount": {"amount": 260.0, "currencyCode": "USD"}, "tax": [{"baseAmount": {"amount": 40.0, "currencyCode": "USD"}, "taxCode": "IN"}]},
+                      "serviceItems": [
+                        {"entityId": 1, "entityType": "SERVICE_ITEM", "relationships": [{"entityRefType": "INDIVIDUAL", "entityRefIds": [1]}, {"entityRefType": "PRODUCT", "entityRefIds": [2]}], "serviceStatus": "CONFIRMED"},
+                        {"entityId": 2, "entityType": "SERVICE_ITEM", "relationships": [{"entityRefType": "INDIVIDUAL", "entityRefIds": [1]}, {"entityRefType": "PRODUCT", "entityRefIds": [3]}], "serviceStatus": "CONFIRMED"}]}],
+      "orderRules": [{"entityId": 1, "entityType": "ORDER_RULE", "relationships": [{"entityRefType": "FARE_COMPONENT_INFO", "entityRefIds": [1]}], "typeOfRestriction": "CHANGE", "allowedModificationInd": true, "feeAmount": {"amount": 50.0, "currencyCode": "USD"}}],
+      "fareComponents": [{"entityId": 1, "entityType": "FARE_COMPONENT_INFO", "relationships": [{"entityRefType": "ORDER_ITEM", "entityRefIds": [1]}], "fareBasis": "YOWIN"}],
+      "orderBalances": [{"entityId": 1, "entityType": "ORDER_BALANCE", "relationships": [{"entityRefType": "ORDER_ITEM", "entityRefIds": [1]}], "totalOwed": 300.0, "totalPaid": 300.0, "outstandingBalanceAmount": 0.0, "owedCurrency": "USD"}],
+      "tickets": [{"entityId": 1, "entityType": "TICKET", "relationships": [{"entityRefType": "INDIVIDUAL", "entityRefIds": [1]}], "ticketNumber": "1571234567890", "ticketStatus": "ISSUED",
+                   "coupons": [{"couponNumber": 1, "flightNumber": "AX100", "couponStatus": "OPEN"}]}],
+      "paymentFunctions": [{"entityId": 1, "entityType": "PAYMENT", "relationships": [{"entityRefType": "ORDER_ITEM", "entityRefIds": [1]}], "paymentPurpose": "ORDER_PAYMENT", "paymentMethodType": "CARD",
+                            "paymentAmount": {"amount": 300.0, "currencyCode": "USD"}, "paymentStatus": "SETTLED", "authorizationCode": "X12345"}]
+    }}}]},
+    {"orderVersionNumber": 2, "distributionChainList": [], "changeOperation": [{"changeTypeCode": "MODIFY",
+      "new": {"order": {"orderVersionNumber": 2, "lastModifiedInfo": {"entityType": "AUDIT_INFO", "dateTime": "2026-05-20T09:00:00.000Z"},
+        "products": [{"entityId": 2, "entityType": "PRODUCT", "attributeExtensions": {"cancelledInd": true, "cancellationReasonCode": "WEATHER"}}],
+        "orderItems": [{"entityId": 1, "entityType": "ORDER_ITEM", "orderItemStatus": "CANCELLED", "serviceItems": [{"entityId": 1, "entityType": "SERVICE_ITEM", "serviceStatus": "CANCELLED"}, {"entityId": 2, "entityType": "SERVICE_ITEM", "serviceStatus": "CANCELLED"}]}],
+        "tickets": [{"entityId": 1, "entityType": "TICKET", "ticketStatus": "REFUND_PENDING"}],
+        "orderNotes": [{"entityId": 1, "entityType": "ORDER_NOTE", "noteType": "OPERATIONAL", "noteContent": "AX100 cancelled. Asha Rao asked for a refund; call back on 9876543210.", "timeStamp": "2026-05-20T09:00:00.000Z", "userId": "agent-a"}]}},
+      "old": {"order": {"orderVersionNumber": 1}}}]},
+    {"orderVersionNumber": 3, "distributionChainList": [], "changeOperation": [{"changeTypeCode": "MODIFY",
+      "new": {"order": {"orderVersionNumber": 3, "lastModifiedInfo": {"entityType": "AUDIT_INFO", "dateTime": "2026-05-25T09:00:00.000Z"},
+        "products": [{"entityId": 4, "entityType": "PRODUCT", "productType": "SERVICE", "productCategory": "COMPENSATION", "productSubType": "CASH_REFUND"}],
+        "orderItems": [{"entityId": 1, "entityType": "ORDER_ITEM", "serviceItems": [{"entityId": 3, "entityType": "SERVICE_ITEM", "relationships": [{"entityRefType": "INDIVIDUAL", "entityRefIds": [1]}, {"entityRefType": "PRODUCT", "entityRefIds": [4]}],
+                                                                                    "serviceStatus": "FULFILLED", "attributeExtensions": {"refundAmount": {"amount": 300.0, "currencyCode": "USD"}, "uniqueFingerprintInd": true}}]}],
+        "tickets": [{"entityId": 1, "entityType": "TICKET", "ticketStatus": "REFUNDED"}],
+        "orderNotes": [{"entityId": 2, "entityType": "ORDER_NOTE", "noteType": "OPERATIONAL", "noteContent": "Refund of USD 300.00 completed.", "timeStamp": "2026-05-25T09:00:00.000Z", "userId": "agent-b"}]}},
+      "old": {"order": {"orderVersionNumber": 2}}}]}
+  ]}]
+}

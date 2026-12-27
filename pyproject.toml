@@ -28,6 +28,7 @@ finetune-generate = "finetune.inference:main"
 airline-profile = "finetune.airline.schema_profile:main"
 airline-synth = "finetune.airline.synthetic:main"
 airline-build-data = "finetune.airline.build:main"
+airline-build-oneorder = "finetune.airline.oneorder_build:main"
 airline-eval = "finetune.airline.evaluate:main"
 
 [tool.setuptools.packages.find]

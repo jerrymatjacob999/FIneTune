@@ -1,0 +1,142 @@
+{
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an expert in modern airline retailing (offers and orders, IATA ONE Order and NDC concepts) and order servicing. You are given one airline order: a header, its CURRENT STATE as JSON and its CHANGE HISTORY by version. Entities have typed ids: IND individual, CON contact, PRD product (journey, segment, ancillary, SSR, fee, compensation), OI order item, SI service item, RUL order rule, FC fare component, BAL order balance, TKT ticket, PAY payment, NOTE order note; 'refs' lists the entities an entity relates to. Answer precisely from the order data. When asked for JSON, reply with valid JSON only."
+  },
+  {
+   "role": "user",
+   "content": "ORDER TEST_ORD_1 | owner AX | point of sale IN | created 2026-05-01T10:00:00.000Z via WEB by web | current version 3 | locked False\n\nCURRENT STATE (after version 3):\n{\"individuals\":[{\"id\":\"IND1\",\"individualTypeCode\":\"ADT\",\"age\":40,\"givenName\":\"Asha\",\"surname\":\"Rao\",\"surnameEnglish\":\"Rao\",\"profileId\":\"PR1001\",\"loyaltyProgramAccount\":[{\"programCode\":\"AXCLUB\",\"accountNumber\":\"AX123456789\",\"tierLevel\":\"GOLD\"}]}],\"contacts\":[{\"id\":\"CON1\",\"refs\":[\"IND1\"],\"fullName\":\"Asha Rao\",\"emailAddress\":[{\"emailAddress\":\"asha.rao@mail.test\",\"emailEnabledInd\":true}],\"phone\":[{\"countryDialingCode\":\"91\",\"phoneNumber\":\"9876543210\"}]}],\"products\":[{\"id\":\"PRD1\",\"productType\":\"FLIGHT\",\"productSubType\":\"JOURNEY\",\"child\":[\"PRD2\"]},{\"id\":\"PRD2\",\"productType\":\"FLIGHT\",\"productSubType\":\"SEGMENT\",\"attributeExtensions\":{\"cancelledInd\":true,\"cancellationReasonCode\":\"WEATHER\"},\"productAttributes\":{\"categorySpecificAttributes\":{\"dep\":{\"scheduledDateTime\":\"2026-06-01T08:00:00.000+00:00\",\"locationCode\":\"COK\"},\"arrival\":{\"scheduledDateTime\":\"2026-06-01T11:00:00.000+00:00\",\"locationCode\":\"DXB\"}},\"productSpecificAttributes\":{\"marketingCarrierInfo\":{\"carrierCode\":\"AX\",\"marketingCarrierNumberText\":\"100\"}}}},{\"id\":\"PRD3\",\"productType\":\"SEAT\",\"productSubType\":\"WINDOW\",\"parent\":[\"PRD2\"]},{\"id\":\"PRD4\",\"productType\":\"SERVICE\",\"productCategory\":\"COMPENSATION\",\"productSubType\":\"CASH_REFUND\"}],\"orderItems\":[{\"id\":\"OI1\",\"orderItemStatus\":\"CANCELLED\",\"price\":{\"baseAmount\":{\"amount\":260.0,\"currencyCode\":\"USD\"},\"tax\":[{\"baseAmount\":{\"amount\":40.0,\"currencyCode\":\"USD\"},\"taxCode\":\"IN\"}]},\"serviceItems\":[{\"id\":\"SI1\",\"refs\":[\"IND1\",\"PRD2\"],\"serviceStatus\":\"CANCELLED\"},{\"id\":\"SI2\",\"refs\":[\"IND1\",\"PRD3\"],\"serviceStatus\":\"CANCELLED\"},{\"id\":\"SI3\",\"refs\":[\"IND1\",\"PRD4\"],\"serviceStatus\":\"FULFILLED\",\"attributeExtensions\":{\"refundAmount\":{\"amount\":300.0,\"currencyCode\":\"USD\"},\"uniqueFingerprintInd\":true}}]}],\"orderRules\":[{\"id\":\"RUL1\",\"refs\":[\"FC1\"],\"typeOfRestriction\":\"CHANGE\",\"allowedModificationInd\":true,\"feeAmount\":{\"amount\":50.0,\"currencyCode\":\"USD\"}}],\"fareComponents\":[{\"id\":\"FC1\",\"refs\":[\"OI1\"],\"fareBasis\":\"YOWIN\"}],\"orderBalances\":[{\"id\":\"BAL1\",\"refs\":[\"OI1\"],\"totalOwed\":300.0,\"totalPaid\":300.0,\"outstandingBalanceAmount\":0.0,\"owedCurrency\":\"USD\"}],\"tickets\":[{\"id\":\"TKT1\",\"refs\":[\"IND1\"],\"ticketNumber\":\"1571234567890\",\"ticketStatus\":\"REFUNDED\",\"coupons\":[{\"couponNumber\":1,\"flightNumber\":\"AX100\",\"couponStatus\":\"OPEN\"}]}],\"paymentFunctions\":[{\"id\":\"PAY1\",\"refs\":[\"OI1\"],\"paymentPurpose\":\"ORDER_PAYMENT\",\"paymentMethodType\":\"CARD\",\"paymentAmount\":{\"amount\":300.0,\"currencyCode\":\"USD\"},\"paymentStatus\":\"SETTLED\",\"authorizationCode\":\"X12345\"}]}\n\nCHANGE HISTORY:\nv1 2026-05-01T10:00:00.000Z CREATE\nv2 2026-05-20T09:00:00.000Z MODIFY\n  PRD2.attributeExtensions.cancelledInd: - -> true\n  PRD2.attributeExtensions.cancellationReasonCode: - -> WEATHER\n  OI1.orderItemStatus: ACTIVE -> CANCELLED\n  SI1.serviceStatus: CONFIRMED -> CANCELLED\n  SI2.serviceStatus: CONFIRMED -> CANCELLED\n  TKT1.ticketStatus: ISSUED -> REFUND_PENDING\n  note NOTE1 [OPERATIONAL] 2026-05-20T09:00:00.000Z agent-a: AX100 cancelled. Asha Rao asked for a refund; call back on 9876543210.\nv3 2026-05-25T09:00:00.000Z MODIFY\n  + PRD4 added\n  + SI3 added to OI1\n  TKT1.ticketStatus: REFUND_PENDING -> REFUNDED\n  note NOTE2 [OPERATIONAL] 2026-05-25T09:00:00.000Z agent-b: Refund of USD 300.00 completed.\n\nWhat is the flight itinerary (every segment product, in departure order)? Return a JSON list."
+  },
+  {
+   "role": "assistant",
+   "content": "[{\"id\": \"PRD2\", \"flight\": \"AX100\", \"origin\": \"COK\", \"destination\": \"DXB\", \"departure\": \"2026-06-01T08:00:00.000+00:00\", \"cancelled\": true}]"
+  },
+  {
+   "role": "user",
+   "content": "What has been paid on this order, with what status, and what is outstanding across the order balances? Return a JSON object."
+  },
+  {
+   "role": "assistant",
+   "content": "{\"payments\": [{\"id\": \"PAY1\", \"purpose\": \"ORDER_PAYMENT\", \"method\": \"CARD\", \"amount\": 300.0, \"currency\": \"USD\", \"status\": \"SETTLED\"}], \"total_owed\": 300.0, \"total_paid\": 300.0, \"outstanding\": 0.0}"
+  },
+  {
+   "role": "user",
+   "content": "Diagnose this order: was anything handled incorrectly, and if so which failure scenario does it match? Return JSON with outcome, category, scenario_id and scenario."
+  },
+  {
+   "role": "assistant",
+   "content": "{\"outcome\": \"NO_FAULT\", \"category\": \"No fault (near-miss control)\", \"scenario_id\": \"N05\", \"scenario\": \"Refund completed on time\"}"
+  },
+  {
+   "role": "user",
+   "content": "What exactly changed in version 2? List added entities and every field change with old and new values. Return a JSON object."
+  },
+  {
+   "role": "assistant",
+   "content": "{\"version\": 2, \"added\": [], \"changes\": [{\"entity\": \"PRD2\", \"field\": \"attributeExtensions.cancelledInd\", \"old\": null, \"new\": true}, {\"entity\": \"PRD2\", \"field\": \"attributeExtensions.cancellationReasonCode\", \"old\": null, \"new\": \"WEATHER\"}, {\"entity\": \"OI1\", \"field\": \"orderItemStatus\", \"old\": \"ACTIVE\", \"new\": \"CANCELLED\"}, {\"entity\": \"SI1\", \"field\": \"serviceStatus\", \"old\": \"CONFIRMED\", \"new\": \"CANCELLED\"}, {\"entity\": \"SI2\", \"field\": \"serviceStatus\", \"old\": \"CONFIRMED\", \"new\": \"CANCELLED\"}, {\"entity\": \"TKT1\", \"field\": \"ticketStatus\", \"old\": \"ISSUED\", \"new\": \"REFUND_PENDING\"}]}"
+  },
+  {
+   "role": "user",
+   "content": "What is the ticketing position of this order (each ticket and its coupons)? Return a JSON list."
+  },
+  {
+   "role": "assistant",
+   "content": "[{\"id\": \"TKT1\", \"ticket_number\": \"1571234567890\", \"passenger\": \"IND1\", \"status\": \"REFUNDED\", \"coupons\": [{\"flight\": \"AX100\", \"status\": \"OPEN\"}]}]"
+  },
+  {
+   "role": "user",
+   "content": "List every service item for Asha Rao (IND1), whatever its status, with order item, product, product type and status. Return a JSON list."
+  },
+  {
+   "role": "assistant",
+   "content": "[{\"service_item\": \"SI1\", \"order_item\": \"OI1\", \"passenger\": \"IND1\", \"product\": \"PRD2\", \"product_type\": \"SEGMENT\", \"status\": \"CANCELLED\", \"flight\": \"AX100\"}, {\"service_item\": \"SI2\", \"order_item\": \"OI1\", \"passenger\": \"IND1\", \"product\": \"PRD3\", \"product_type\": \"WINDOW\", \"status\": \"CANCELLED\"}, {\"service_item\": \"SI3\", \"order_item\": \"OI1\", \"passenger\": \"IND1\", \"product\": \"PRD4\", \"product_type\": \"CASH_REFUND\", \"status\": \"FULFILLED\"}]"
+  },
+  {
+   "role": "user",
+   "content": "Summarize this order for a customer-service supervisor: the booking, then what went right or wrong."
+  },
+  {
+   "role": "assistant",
+   "content": "One-way booking for Asha Rao on AX100 from COK to DXB. The flight was cancelled and Asha Rao was refunded USD 300.00 on time."
+  },
+  {
+   "role": "user",
+   "content": "What was the status of SI1 after version 2? Answer with the status code only."
+  },
+  {
+   "role": "assistant",
+   "content": "CANCELLED"
+  },
+  {
+   "role": "user",
+   "content": "Who are the passengers on this order? Return a JSON list."
+  },
+  {
+   "role": "assistant",
+   "content": "[{\"id\": \"IND1\", \"name\": \"Asha Rao\", \"type\": \"ADT\", \"age\": 40, \"loyalty_tier\": \"GOLD\"}]"
+  },
+  {
+   "role": "user",
+   "content": "Which order item, passenger and product does service item SI1 belong to, and what is its status? Return a JSON object."
+  },
+  {
+   "role": "assistant",
+   "content": "{\"service_item\": \"SI1\", \"order_item\": \"OI1\", \"passenger\": \"IND1\", \"product\": \"PRD2\", \"product_type\": \"SEGMENT\", \"status\": \"CANCELLED\", \"flight\": \"AX100\", \"passenger_name\": \"Asha Rao\"}"
+  },
+  {
+   "role": "user",
+   "content": "What are the fare basis, order items and change/refund rules of fare component FC1? Return a JSON object."
+  },
+  {
+   "role": "assistant",
+   "content": "{\"fare_component\": \"FC1\", \"fare_basis\": \"YOWIN\", \"order_items\": [\"OI1\"], \"rules\": [{\"rule\": \"RUL1\", \"restriction\": \"CHANGE\", \"allowed\": true, \"fee\": 50.0}]}"
+  },
+  {
+   "role": "user",
+   "content": "Describe order item OI1: its status and each service item with passenger, product and status. Return a JSON object."
+  },
+  {
+   "role": "assistant",
+   "content": "{\"id\": \"OI1\", \"status\": \"CANCELLED\", \"service_items\": [{\"service_item\": \"SI1\", \"order_item\": \"OI1\", \"passenger\": \"IND1\", \"product\": \"PRD2\", \"product_type\": \"SEGMENT\", \"status\": \"CANCELLED\", \"flight\": \"AX100\"}, {\"service_item\": \"SI2\", \"order_item\": \"OI1\", \"passenger\": \"IND1\", \"product\": \"PRD3\", \"product_type\": \"WINDOW\", \"status\": \"CANCELLED\"}, {\"service_item\": \"SI3\", \"order_item\": \"OI1\", \"passenger\": \"IND1\", \"product\": \"PRD4\", \"product_type\": \"CASH_REFUND\", \"status\": \"FULFILLED\"}]}"
+  },
+  {
+   "role": "user",
+   "content": "Trace the status of SI1 through the versions: list each version where it took a new status. Return a JSON list."
+  },
+  {
+   "role": "assistant",
+   "content": "[{\"version\": 1, \"status\": \"CONFIRMED\"}, {\"version\": 2, \"status\": \"CANCELLED\"}]"
+  },
+  {
+   "role": "user",
+   "content": "For each version after creation, give its timestamp, the entities added and the entities changed. Return a JSON list."
+  },
+  {
+   "role": "assistant",
+   "content": "[{\"version\": 2, \"timestamp\": \"2026-05-20T09:00:00.000Z\", \"added\": [], \"changed\": [\"OI1\", \"PRD2\", \"SI1\", \"SI2\", \"TKT1\"]}, {\"version\": 3, \"timestamp\": \"2026-05-25T09:00:00.000Z\", \"added\": [\"PRD4\", \"SI3\"], \"changed\": [\"TKT1\"]}]"
+  }
+ ],
+ "task": "conversation",
+ "category": "conversation",
+ "answer_type": "conversation",
+ "order_id": "TEST_ORD_1",
+ "facts": [],
+ "tasks": [
+  "oo_itinerary",
+  "oo_payments",
+  "diag_outcome",
+  "ver_changes",
+  "oo_tickets",
+  "oo_pax_services",
+  "diag_summary",
+  "ver_state_at",
+  "oo_passengers",
+  "svc_lookup",
+  "oo_fare_rules",
+  "oo_order_item",
+  "ver_status_history",
+  "ver_log"
+ ],
+ "scenario_id": "N05"
+}

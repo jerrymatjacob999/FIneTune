@@ -26,6 +26,17 @@ finetune-train --config configs/airline-7b-qlora.yaml
 airline-eval --base Qwen/Qwen2.5-7B-Instruct --adapter outputs/airline-7b/final --data data/airline/test.jsonl
 ```
 
+**ONE Order change-log data** (versions with `CREATE`/`MODIFY` deltas, labelled with a
+servicing scenario, like `synthetic_order_histories_1000`) has its own builder that trains
+diagnosis ("what went wrong in this order?") together with structure and history
+understanding. See [docs/airline_oneorder.md](docs/airline_oneorder.md):
+
+```bash
+airline-build-oneorder --input data/raw/order_histories_1000 --out data/oneorder
+finetune-train --config configs/airline-oneorder-7b-qlora.yaml
+airline-eval --base Qwen/Qwen2.5-7B-Instruct --adapter outputs/oneorder-7b/final --data data/oneorder/test.jsonl --tasks diag_outcome
+```
+
 To try the whole pipeline without real data, generate synthetic orders first
 (`airline-synth --n 1000 --out data/synthetic/orders.jsonl`) and build with
 `--input data/synthetic/orders.jsonl`.
@@ -91,14 +102,16 @@ finetune-generate --base HuggingFaceTB/SmolLM2-135M-Instruct --adapter outputs/d
 
 ```
 configs/default.yaml   training config (model, LoRA, data, TrainingArguments)
-configs/airline-*.yaml airline order model configs (1.5B LoRA, 7B QLoRA)
+configs/airline-*.yaml airline order model configs (1.5B LoRA, 7B QLoRA, ONE Order 7B)
 data/sample.jsonl      small example dataset
 adapters/              adapters mapping your order JSON to the canonical model
 examples/airline/      synthetic sample orders, training records, profile
+examples/oneorder/     a rendered change-log order and a training conversation
 docs/airline.md        airline pipeline guide and canonical schema reference
+docs/airline_oneorder.md  guide for ONE Order change-log data with scenario labels
 src/finetune/
   config.py            YAML loading + --set overrides
-  data.py              record formatting, tokenization, label masking, collator
+  data.py              record formatting, tokenization (incl. multi-turn), label masking
   model.py             model/tokenizer loading, 4-bit quantization, LoRA
   train.py             training entry point
   evaluate.py          loss/perplexity evaluation
@@ -111,7 +124,11 @@ src/finetune/
     synthetic.py       synthetic order + history generator
     tasks.py           task generators (Q&A, history, servicing, extraction, validation)
     build.py           dataset builder
-    scoring.py, evaluate.py   per-task evaluation
+    scoring.py, evaluate.py   per-task evaluation (+ diagnosis accuracy)
+    oneorder.py        change-log reconstruction, diffs, compact rendering
+    oneorder_tasks.py  diagnosis / structure / history / servicing tasks
+    oneorder_build.py  builder: labels, pseudonymization, stratified split,
+                       multi-turn conversations, scenario-marker stripping
 tests/                 unit tests (no model download needed)
 ```
 

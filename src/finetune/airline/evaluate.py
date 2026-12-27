@@ -14,7 +14,26 @@ import argparse
 import json
 from pathlib import Path
 
-from .scoring import aggregate, score_answer
+from .scoring import aggregate, extract_json, score_answer
+
+DIAG_FIELDS = ("outcome", "category", "scenario_id")
+
+
+def diagnosis_accuracy(records: list[dict]) -> dict:
+    """Field-level accuracy for diag_outcome answers (outcome, category, scenario)."""
+    diag = [r for r in records if r["task"] == "diag_outcome"]
+    if not diag:
+        return {}
+    hits = dict.fromkeys(DIAG_FIELDS, 0)
+    for rec in diag:
+        gold = json.loads(rec["messages"][-1]["content"])
+        try:
+            pred = extract_json(rec["prediction"])
+        except (ValueError, json.JSONDecodeError):
+            pred = {}
+        for field in DIAG_FIELDS:
+            hits[field] += isinstance(pred, dict) and str(pred.get(field)) == str(gold.get(field))
+    return {"n": len(diag), **{f"{k}_accuracy": round(v / len(diag), 4) for k, v in hits.items()}}
 
 
 def score_records(records: list[dict]) -> tuple[list[dict], dict]:
@@ -23,7 +42,10 @@ def score_records(records: list[dict]) -> tuple[list[dict], dict]:
         gold = rec["messages"][-1]["content"]
         s = score_answer(rec["prediction"], gold, rec["answer_type"], rec.get("facts"))
         rows.append({"task": rec["task"], "category": rec["category"], **s})
-    return rows, aggregate(rows)
+    metrics = aggregate(rows)
+    if diag := diagnosis_accuracy(records):
+        metrics["diagnosis"] = diag
+    return rows, metrics
 
 
 def generate_predictions(records, base, adapter, batch_size, max_new_tokens):
@@ -61,6 +83,8 @@ def main(argv=None):
     p.add_argument("--adapter", default=None, help="Trained LoRA adapter (omit for baseline)")
     p.add_argument("--data", default="data/airline/test.jsonl")
     p.add_argument("--predictions", default=None, help="Score this predictions file instead")
+    p.add_argument("--tasks", nargs="*", default=None,
+                   help="Only evaluate these tasks, e.g. --tasks diag_outcome")
     p.add_argument("--limit", type=int, default=None)
     p.add_argument("--batch-size", type=int, default=4)
     p.add_argument("--max-new-tokens", type=int, default=1024)
@@ -74,7 +98,10 @@ def main(argv=None):
         if not args.base:
             raise SystemExit("--base is required unless --predictions is given")
         with open(args.data, encoding="utf-8") as f:
-            records = [json.loads(line) for line in f if line.strip()][: args.limit]
+            records = [json.loads(line) for line in f if line.strip()]
+        if args.tasks:
+            records = [r for r in records if r["task"] in set(args.tasks)]
+        records = records[: args.limit]
         records = generate_predictions(
             records, args.base, args.adapter, args.batch_size, args.max_new_tokens
         )
@@ -91,6 +118,8 @@ def main(argv=None):
     print(json.dumps(metrics["overall"], indent=2))
     for cat, m in metrics["by_category"].items():
         print(f"{cat:5s} exact={m['exact']:.3f} f1={m['f1']:.3f} valid={m['valid']:.3f} n={m['n']}")
+    if "diagnosis" in metrics:
+        print("diagnosis:", json.dumps(metrics["diagnosis"]))
 
 
 if __name__ == "__main__":
