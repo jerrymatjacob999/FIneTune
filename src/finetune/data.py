@@ -3,7 +3,10 @@
 Two record formats are supported in JSONL files:
 
 * Alpaca-style: ``{"instruction": ..., "input": ..., "output": ...}``
-* Chat-style:   ``{"messages": [{"role": ..., "content": ...}, ...]}``
+* Chat-style:   ``{"messages": [{"role": ..., "content": ...}, ...]}``, optionally with
+  ``"tools"``: the function definitions the request offers (a list, or that list as a JSON
+  string). They are rendered by the chat template exactly as a server does for the same
+  request, so the model learns with the prompt it will see.
 
 Each record is split into a *prompt* and a *response*. When ``train_on_prompt`` is
 false, prompt tokens get label ``-100`` so the loss only covers the response.
@@ -11,9 +14,24 @@ false, prompt tokens get label ``-100`` so the loss only covers the response.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 IGNORE_INDEX = -100
+
+
+def record_tools(record: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The record's tool definitions, or None. Stored as a JSON string, so datasets with and
+    without tools can share one file (Arrow can't infer one type for arbitrary schemas)."""
+    tools = record.get("tools")
+    if isinstance(tools, str):
+        tools = json.loads(tools) if tools.strip() else None
+    return tools or None
+
+
+def _template_kwargs(tools: list[dict[str, Any]] | None) -> dict[str, Any]:
+    return {"tools": tools} if tools else {}
+
 
 PROMPT_TEMPLATE = (
     "Below is an instruction that describes a task{ctx}. "
@@ -39,10 +57,15 @@ def format_chat(record: dict[str, Any], tokenizer: Any) -> tuple[str, str]:
     if not messages or messages[-1]["role"] != "assistant":
         raise ValueError("Chat records must end with an assistant message")
     history, last = messages[:-1], messages[-1]
+    tools = record_tools(record)
 
     if getattr(tokenizer, "chat_template", None):
-        prompt = tokenizer.apply_chat_template(history, tokenize=False, add_generation_prompt=True)
+        prompt = tokenizer.apply_chat_template(
+            history, tokenize=False, add_generation_prompt=True, **_template_kwargs(tools)
+        )
     else:
+        if tools:
+            raise ValueError("Records with tools need a tokenizer with a chat template")
         prompt = "".join(f"<|{m['role']}|>\n{m['content']}\n" for m in history)
         prompt += "<|assistant|>\n"
     return prompt, last["content"]
@@ -57,12 +80,20 @@ def split_record(record: dict[str, Any], tokenizer: Any) -> tuple[str, str]:
 
 
 def _render_chat(
-    messages: list[dict[str, str]], tokenizer: Any, add_generation_prompt: bool
+    messages: list[dict[str, str]],
+    tokenizer: Any,
+    add_generation_prompt: bool,
+    tools: list[dict[str, Any]] | None = None,
 ) -> str:
     if getattr(tokenizer, "chat_template", None):
         return tokenizer.apply_chat_template(
-            messages, tokenize=False, add_generation_prompt=add_generation_prompt
+            messages,
+            tokenize=False,
+            add_generation_prompt=add_generation_prompt,
+            **_template_kwargs(tools),
         )
+    if tools:
+        raise ValueError("Records with tools need a tokenizer with a chat template")
     text = "".join(f"<|{m['role']}|>\n{m['content']}\n" for m in messages)
     return text + ("<|assistant|>\n" if add_generation_prompt else "")
 
@@ -77,14 +108,15 @@ def tokenize_conversation(
     and the rest of the turn, including its end-of-turn token, is learned.
     """
     messages = record["messages"]
+    tools = record_tools(record)
     input_ids: list[int] = []
     labels: list[int] = []
     done = ""
     for i, message in enumerate(messages):
         if message["role"] != "assistant":
             continue
-        prompt = _render_chat(messages[:i], tokenizer, add_generation_prompt=True)
-        full = _render_chat(messages[: i + 1], tokenizer, add_generation_prompt=False)
+        prompt = _render_chat(messages[:i], tokenizer, add_generation_prompt=True, tools=tools)
+        full = _render_chat(messages[: i + 1], tokenizer, add_generation_prompt=False, tools=tools)
         if not prompt.startswith(done) or not full.startswith(prompt):
             raise ValueError(
                 "The chat template does not render conversations as growing prefixes; "

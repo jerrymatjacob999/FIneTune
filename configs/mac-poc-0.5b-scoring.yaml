@@ -1,0 +1,53 @@
+# Teach the 0.5B model to score order experiences the way the Order Experience Scoring app asks
+# (a JSON score with an impact, rationale and evidence for every event). Used by the
+# scripts/mac_poc.sh scoring-* commands; the data comes from `scripts/mac_poc.sh scoring-data`:
+# ~806 scoring examples plus 20% of the order-question examples, so the model keeps those.
+# A scoring example is ~15k characters (~5.4k tokens); 8192 tokens keeps all but ~2.
+
+model: CONFIG=configs/mac-poc-1.5b.yaml scripts/mac_poc.sh ...
+
+model:
+  name_or_path: Qwen/Qwen2.5-0.5B-Instruct
+  load_in_4bit: false
+  torch_dtype: bfloat16       # weights in bf16 on the Mac GPU; LoRA weights stay in fp32
+  attn_implementation: sdpa
+  trust_remote_code: false
+
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+data:
+  train_file: data/scoring_mac/train.jsonl
+  eval_file: data/scoring_mac/val.jsonl
+  max_length: 8192
+  overlength: drop
+  train_on_prompt: false
+
+training:
+  output_dir: outputs/mac-poc-0.5b-scoring
+  num_train_epochs: 1
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  gradient_accumulation_steps: 8
+  gradient_checkpointing: true
+  torch_empty_cache_steps: 1  # free cached GPU memory every step: stops memory building up
+  learning_rate: 2.0e-4
+  lr_scheduler_type: cosine
+  warmup_ratio: 0.05
+  weight_decay: 0.0
+  bf16: false                 # no mixed-precision autocast: the weights are already bf16
+  optim: adamw_torch
+  dataloader_pin_memory: false
+  logging_steps: 5
+  eval_strategy: steps        # ~126 steps: evaluate and checkpoint halfway and at the end
+  eval_steps: 63              # (checkpoints let `scripts/mac_poc.sh train` resume after a stop)
+  save_strategy: steps
+  save_steps: 63
+  save_total_limit: 2
+  load_best_model_at_end: true
+  metric_for_best_model: eval_loss
+  seed: 42
+  report_to: none

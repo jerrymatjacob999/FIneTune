@@ -50,7 +50,9 @@ scripts/mac_poc.sh ask
 ```
 
 The same steps can train with Apple MLX instead of PyTorch (`mlx-setup`, `mlx-speedtest`,
-`mlx-train`, `mlx-eval`, `mlx-ask`), which is often faster on a Mac.
+`mlx-train`, `mlx-eval`, `mlx-ask`), which is often faster on a Mac. `scoring-data`,
+`scoring-train`, `scoring-eval` and `scoring-serve` teach it the Order Experience Scoring
+app's task and serve it to that app (see the guide).
 
 To try the whole pipeline without real data, generate synthetic orders first
 (`airline-synth --n 1000 --out data/synthetic/orders.jsonl`) and build with
@@ -149,6 +151,7 @@ src/finetune/
     oneorder_tasks.py  diagnosis / structure / history / servicing tasks
     oneorder_build.py  builder: labels, pseudonymization, stratified split,
                        multi-turn conversations, scenario-marker stripping
+    experience_data.py scoring examples from Order Experience Scoring, mixed with Q&A
     ask.py             ask a model questions about one order file
 tests/                 unit tests (no model download needed)
 ```

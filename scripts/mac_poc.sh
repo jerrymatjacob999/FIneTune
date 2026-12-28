@@ -23,6 +23,15 @@
 #                                            (http://localhost:8090/v1, OpenAI-compatible) for
 #                                            other apps, e.g. Order Experience Scoring
 #
+# Teach the model to score order experiences for Order Experience Scoring (MLX; needs Node.js
+# and that app's folder, SCORING_APP). The scoring-* commands use configs/mac-poc-0.5b-scoring.yaml:
+#   scripts/mac_poc.sh scoring-data          build scoring examples (after `data`)
+#   scripts/mac_poc.sh scoring-speedtest     3 training steps -> estimated full training time
+#   scripts/mac_poc.sh scoring-train         full training (rerun to resume)
+#   scripts/mac_poc.sh scoring-eval          score the held-out test orders in the app, compare
+#                                            with the app's rule-based scorer
+#   scripts/mac_poc.sh scoring-serve         serve the scoring model for the app
+#
 # Settings (environment variables, all optional):
 #   CONFIG      training config            (configs/mac-poc-0.5b.yaml; larger: mac-poc-1.5b.yaml)
 #   BASE_MODEL  base model for every step  (from CONFIG)
@@ -34,10 +43,17 @@
 #   TRAIN_ARGS  extra config overrides, e.g. "training.num_train_epochs=1"
 #   MLX_MODEL   MLX model to train instead of the base model, e.g. a 4-bit one:
 #               mlx-community/Qwen2.5-1.5B-Instruct-4bit (with CONFIG=configs/mac-poc-1.5b.yaml)
+#   SCORING_APP the Order Experience Scoring folder (../My-Projects/order-experience-scoring)
+#   SCORING_DIR scoring dataset            (data/scoring_mac)
+#   PORT        port for serve and scoring-eval (8090)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+case "${1:-}" in scoring-*) CONFIG=${CONFIG:-configs/mac-poc-0.5b-scoring.yaml} ;; esac
 CONFIG=${CONFIG:-configs/mac-poc-0.5b.yaml}
+SCORING_APP=${SCORING_APP:-../My-Projects/order-experience-scoring}
+SCORING_DIR=${SCORING_DIR:-data/scoring_mac}
+PORT=${PORT:-8090}
 RAW_DIR=${RAW_DIR:-data/raw/order_histories_1000}
 DATA_DIR=${DATA_DIR:-data/oneorder_mac}
 MAX_CHARS=${MAX_CHARS:-16000}
@@ -80,6 +96,16 @@ keep_awake() {  # a sleeping Mac stops training: keep it awake until this script
 }
 need_data() {
   [[ -f "$DATA_DIR/train.jsonl" ]] || { echo "No dataset in $DATA_DIR - run: $0 data ORDERS.zip"; exit 1; }
+}
+need_train_data() {  # the training file named in CONFIG
+  local f
+  f=$(config_value data.train_file)
+  [[ -f "$f" ]] && return
+  case "$f" in
+    "$SCORING_DIR"/*) echo "No scoring dataset in $f - run: $0 scoring-data" ;;
+    *) echo "No dataset in $f - run: $0 data ORDERS.zip" ;;
+  esac
+  exit 1
 }
 need_adapter() {
   [[ -d "$OUT_DIR/final" ]] || { echo "No trained adapter in $OUT_DIR/final - run: $0 train"; exit 1; }
@@ -239,16 +265,91 @@ cmd_ask() {  # cmd_ask [MODEL ADAPTER] [ORDER.json]: PyTorch adapter by default
   python -m finetune.airline.ask --base "$model" ${adapter:+--adapter "$adapter"} --order "$order"
 }
 
+need_mlx_adapter() {
+  [[ -f "$OUT_DIR/mlx/adapters.safetensors" ]] && return
+  echo "No MLX adapter in $OUT_DIR/mlx - run: $0 ${1:-mlx-train}"; exit 1
+}
+adapter_base() {  # the model an MLX adapter was trained on
+  python -c 'import json, sys; print(json.load(open(sys.argv[1]))["model"])' "$OUT_DIR/mlx/adapter_config.json"
+}
+port_in_use() { curl -s -o /dev/null "http://localhost:$PORT/v1/models"; }
+
 cmd_serve() {
   need_mlx
-  local adapter="$OUT_DIR/mlx" port=${PORT:-8090} model
-  [[ -f "$adapter/adapters.safetensors" ]] || { echo "No MLX adapter in $adapter - run: $0 mlx-train"; exit 1; }
-  model=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["model"])' "$adapter/adapter_config.json")
-  say "Serving $model + the adapter in $adapter"
-  echo "API: http://localhost:$port/v1 (OpenAI-compatible; model id: default_model)."
+  need_mlx_adapter "${1:-mlx-train}"
+  local model
+  model=$(adapter_base)
+  say "Serving $model + the adapter in $OUT_DIR/mlx"
+  echo "API: http://localhost:$PORT/v1 (OpenAI-compatible; model id: default_model)."
   echo "In Order Experience Scoring: Settings > Provider > Fine-tuned airline model."
   echo "Leave this window open while you use it; Ctrl-C stops the server."
-  keep_awake python -m mlx_lm server --model "$model" --adapter-path "$adapter" --port "$port"
+  keep_awake python -m mlx_lm server --model "$model" --adapter-path "$OUT_DIR/mlx" --port "$PORT"
+}
+
+need_app() {
+  command -v node >/dev/null 2>&1 || { echo "Node.js is needed: https://nodejs.org (or: brew install node)"; exit 1; }
+  [[ -f "$SCORING_APP/eval/export-training.mjs" ]] && return
+  echo "Order Experience Scoring not found in $SCORING_APP (or it lacks eval/export-training.mjs)."
+  echo "Clone it next to this folder, on the branch with the fine-tuned model support:"
+  echo "  git clone -b claude/finetuned-airline-model https://github.com/jerrymatjacob999/My-Projects.git ../My-Projects"
+  echo "or set SCORING_APP to its order-experience-scoring folder."
+  exit 1
+}
+
+cmd_scoring_data() {
+  need_app
+  [[ -f "$DATA_DIR/split_orders.json" ]] || { echo "No $DATA_DIR/split_orders.json - run: $0 data ORDERS.zip"; exit 1; }
+  say "Scoring examples from $RAW_DIR (same train/validation/test orders as $DATA_DIR)"
+  node "$SCORING_APP/eval/export-training.mjs" --data "$(abspath "$RAW_DIR")" \
+    --splits "$(abspath "$DATA_DIR/split_orders.json")" --out "$(abspath "$SCORING_DIR")"
+  say "Mixing in 20% of the order-question examples, so the model keeps what it learned"
+  python -m finetune.airline.experience_data --dir "$SCORING_DIR" --mix "$DATA_DIR/train.jsonl" \
+    --mix-fraction 0.2
+}
+
+cmd_scoring_eval() {
+  need_mlx; need_app
+  need_mlx_adapter scoring-train
+  [[ -f "$SCORING_DIR/test_index.csv" ]] || { echo "No $SCORING_DIR/test_index.csv - run: $0 scoring-data"; exit 1; }
+  if port_in_use; then
+    echo "Something already answers on port $PORT (a 'serve' window?). Stop it, or use another port: PORT=8091 $0 scoring-eval"
+    exit 1
+  fi
+  local out model n raw index
+  out=$(abspath "$OUT_DIR/scoring_eval")
+  raw=$(abspath "$RAW_DIR")
+  index=$(abspath "$SCORING_DIR/test_index.csv")
+  mkdir -p "$out"
+  model=$(adapter_base)
+  n=$(($(wc -l < "$SCORING_DIR/test_index.csv") - 1))
+  say "Starting the model server ($model + $OUT_DIR/mlx; log: $out/server.log)"
+  python -m mlx_lm server --model "$model" --adapter-path "$OUT_DIR/mlx" --port "$PORT" \
+    > "$out/server.log" 2>&1 &
+  SERVER_PID=$!
+  trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+  for _ in $(seq 1 300); do
+    port_in_use && break
+    kill -0 "$SERVER_PID" 2>/dev/null || { echo "The model server stopped:"; tail -20 "$out/server.log"; exit 1; }
+    sleep 1
+  done
+  port_in_use || { echo "The model server did not start within 5 minutes; see $out/server.log"; exit 1; }
+  app_run() {  # app_run NAME ENGINE-FLAGS...: one evaluation run of the app on the test orders
+    local name=$1; shift
+    (cd "$SCORING_APP" && node eval/run.mjs --data "$raw" --index "$index" "$@" \
+      --trials 1 --perturb none \
+      --name "$name" --out "$out/$name.json")
+  }
+  say "The fine-tuned model scores the $n held-out test orders"
+  keep_awake app_run finetuned --engine finetuned --base-url "http://localhost:$PORT/v1" \
+    --max-tokens 3000 --concurrency 1
+  say "The app's rule-based scorer scores the same orders"
+  app_run rules --engine offline
+  say "Report"
+  (cd "$SCORING_APP" && node eval/report.mjs --run "$out/finetuned.json" --baseline "$out/rules.json" \
+    --out "$out/report")
+  [[ -f "$out/report/summary.md" ]] && cat "$out/report/summary.md"
+  echo
+  echo "Full report: open $out/report/report.html"
 }
 
 cmd_mlx_setup() {
@@ -261,12 +362,14 @@ cmd_mlx_setup() {
   python -c 'import mlx.core as mx; print("MLX", mx.__version__, "| device:", mx.default_device())'
 }
 
+abspath() { python -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$1"; }
+
 need_mlx() {
   python -c 'import mlx_lm' 2>/dev/null || { echo "MLX is not installed - run: $0 mlx-setup"; exit 1; }
 }
 
 cmd_mlx_speedtest() {
-  need_data; need_mlx
+  need_train_data; need_mlx
   say "MLX speed test: ${STEPS:-3} training steps (no evaluation)"
   # shellcheck disable=SC2086
   keep_awake python -m finetune.mlx_train --config "$CONFIG" --max-steps "${STEPS:-3}" --no-eval \
@@ -274,7 +377,7 @@ cmd_mlx_speedtest() {
 }
 
 cmd_mlx_train() {
-  need_data; need_mlx
+  need_train_data; need_mlx
   say "MLX training (resumes from the last checkpoint if a previous run was stopped)"
   # shellcheck disable=SC2086
   keep_awake python -m finetune.mlx_train --config "$CONFIG" --resume \
@@ -324,6 +427,11 @@ case "${1:-}" in
   mlx-eval) cmd_mlx_eval ;;
   mlx-ask) shift; cmd_ask "$OUT_DIR/mlx_fused" "" "$@" ;;
   serve) cmd_serve ;;
+  scoring-data) cmd_scoring_data ;;
+  scoring-speedtest) cmd_mlx_speedtest ;;
+  scoring-train) cmd_mlx_train ;;
+  scoring-eval) cmd_scoring_eval ;;
+  scoring-serve) cmd_serve scoring-train ;;
   ask) shift; cmd_ask "$@" ;;
-  *) sed -n '2,36p' "$0"; exit 1 ;;
+  *) sed -n '2,49p' "$0"; exit 1 ;;
 esac

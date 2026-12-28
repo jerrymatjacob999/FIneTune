@@ -207,8 +207,52 @@ use; Ctrl-C stops it. `PORT=9000 scripts/mac_poc.sh serve` uses another port.
 lists it as a provider: **Settings → Provider → Fine-tuned airline model (local, from
 FIneTune)**, or `node cli/score.mjs --provider finetuned order.json`. That app asks for a
 different task from the one trained here: a strict JSON experience score with an impact and
-evidence for every event. Until the model is trained on scoring examples, expect it to often
-fail to return a valid score.
+evidence for every event. Until the model is trained on scoring examples (next section),
+expect it to often fail to return a valid score.
+
+## Teach the model to score order experiences
+
+The `scoring-*` commands train the 0.5B model (with MLX) for the scoring app's task, using
+`configs/mac-poc-0.5b-scoring.yaml`. You need [Node.js](https://nodejs.org) (`brew install node`)
+and the scoring app's folder next to this one, on the branch with the fine-tuned model
+support:
+
+```bash
+git clone -b claude/finetuned-airline-model https://github.com/jerrymatjacob999/My-Projects.git ../My-Projects
+```
+
+(Elsewhere: set `SCORING_APP` to its `order-experience-scoring` folder.) Then, after `data`:
+
+```bash
+scripts/mac_poc.sh scoring-data        # ~1 minute
+scripts/mac_poc.sh scoring-speedtest   # 3 steps -> estimated training time
+scripts/mac_poc.sh scoring-train       # full training; rerun to resume
+scripts/mac_poc.sh scoring-eval        # score the held-out test orders, with a report
+scripts/mac_poc.sh scoring-serve       # use it in the app (Settings -> Fine-tuned airline model)
+```
+
+**What it learns from.** `scoring-data` runs the app's own export
+(`eval/export-training.mjs`). For each training order it records the exact request the app
+sends: the system prompt, the scoring message with names replaced by placeholders, and the
+tool definition. It pairs each request with the answer to learn. The answers come from the app's rule-based
+scale: every event at its reference impact, a rationale built from the facts, the evidence
+paths, the overall score and a summary. The model learns the answer format and to follow the
+reference. It will not judge better than the rules (yet). The validation and test orders are
+the same as in `data`. 20% of the order-question examples are mixed in so the model keeps
+them. That makes ~806 scoring + ~207 order-question examples, ~126 training steps.
+
+**Checking it.** `scoring-eval` starts the model server, has the app score the 97 held-out
+test orders through it, scores the same orders with the app's rule-based scorer, and writes
+`outputs/mac-poc-0.5b-scoring/scoring_eval/report/report.html`. Read:
+
+- **Operational reliability**: the share of orders that got no valid score (aim: under 5%).
+- **Accuracy**: does the score fall below 70 for failed orders and stay at or above 70 for
+  controls? The rule-based scorer gets 91.8% on these test orders; aim for the same.
+- **Score drift**: average points between the model and the rule-based scorer (aim: under 5).
+- **Grounding**: cited evidence that really exists on the order (aim: 100%).
+
+**Next step (paid):** answers written by Claude instead of the rules, so the model learns
+judgment the rules don't have. Roughly $3-6 for all training orders with Claude Haiku 5.5.
 
 ## Settings
 
@@ -228,7 +272,9 @@ EVAL_LIMIT=50 scripts/mac_poc.sh eval                               # quicker sc
 | `TRAIN_ARGS` | | extra config overrides, `key=value` separated by spaces |
 | `MLX_MODEL` | the base model | MLX model to train with the `mlx-*` commands, e.g. a 4-bit one |
 | `STEPS` | `3` | steps in `mlx-speedtest` |
-| `PORT` | `8090` | port for `serve` |
+| `PORT` | `8090` | port for `serve`, `scoring-serve` and `scoring-eval` |
+| `SCORING_APP` | `../My-Projects/order-experience-scoring` | the scoring app (for `scoring-data`, `scoring-eval`) |
+| `SCORING_DIR` | `data/scoring_mac` | scoring dataset |
 | `RAW_DIR`, `DATA_DIR`, `OUT_DIR` | `data/raw/...`, `data/oneorder_mac`, from the config | folders |
 
 ## Troubleshooting
