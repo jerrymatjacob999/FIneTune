@@ -157,6 +157,46 @@ airline-ask --base Qwen/Qwen2.5-0.5B-Instruct --adapter outputs/mac-poc-0.5b/fin
     --order ORDER.json --question "List the passengers. Return a JSON list."
 ```
 
+## Training with Apple MLX instead of PyTorch
+
+MLX is Apple's machine-learning framework for Apple Silicon. It is often faster and uses
+memory more efficiently than PyTorch on a Mac. The MLX commands train the same LoRA adapter
+from the same config and data, with the same loss: every answer in a conversation, scored
+only at the answer positions (checked to match the PyTorch loss exactly). The data and the
+baseline are shared, so run `data` and `baseline` first as above. Then:
+
+```bash
+scripts/mac_poc.sh mlx-setup        # once: installs MLX into .venv
+scripts/mac_poc.sh mlx-speedtest    # 3 steps -> estimated full training time
+scripts/mac_poc.sh mlx-train        # full training; rerun the same command to resume
+scripts/mac_poc.sh mlx-eval         # merge, score, compare with the baseline
+scripts/mac_poc.sh mlx-ask          # ask the MLX-trained model about an order
+```
+
+- Training output goes to `outputs/mac-poc-0.5b/mlx`. `mlx-eval` merges the adapter into the
+  base model (`outputs/mac-poc-0.5b/mlx_fused`, Hugging Face format) and scores that with
+  the same evaluation as the baseline. The comparison table gets an `mlx` column.
+- Each logged step shows the loss, seconds per step and peak memory. Validation runs halfway
+  and at the end; the adapter kept is the one with the best validation loss.
+- **4-bit (QLoRA on a Mac):** MLX can train on a 4-bit model, which makes the 1.5B model much
+  lighter on memory:
+
+  ```bash
+  export CONFIG=configs/mac-poc-1.5b.yaml MLX_MODEL=mlx-community/Qwen2.5-1.5B-Instruct-4bit
+  scripts/mac_poc.sh baseline        # the 1.5B baseline, if you haven't run it
+  scripts/mac_poc.sh mlx-speedtest
+  ```
+
+  `mlx-eval` saves the merged model at full precision, so the scoring tools can read it.
+- Run directly: `python -m finetune.mlx_train --config configs/mac-poc-0.5b.yaml`
+  (`--max-steps N`, `--resume`, `--fuse DIR`). The adapter also works with mlx-lm's own
+  tools, for example `mlx_lm.generate --model Qwen/Qwen2.5-0.5B-Instruct --adapter-path
+  outputs/mac-poc-0.5b/mlx`.
+
+The MLX code was tested with MLX's Linux (CPU) edition: training, resume, 4-bit training,
+merging and scoring. It has not yet run on a Mac GPU, so the first `mlx-speedtest` on your
+Mac is the first real speed measurement.
+
 ## Settings
 
 The script takes optional environment variables, for example:
@@ -173,6 +213,8 @@ EVAL_LIMIT=50 scripts/mac_poc.sh eval                               # quicker sc
 | `MAX_CHARS` | `16000` | character budget per training conversation (used by `data`) |
 | `EVAL_LIMIT` | `150` | questions in the all-task sample |
 | `TRAIN_ARGS` | | extra config overrides, `key=value` separated by spaces |
+| `MLX_MODEL` | the base model | MLX model to train with the `mlx-*` commands, e.g. a 4-bit one |
+| `STEPS` | `3` | steps in `mlx-speedtest` |
 | `RAW_DIR`, `DATA_DIR`, `OUT_DIR` | `data/raw/...`, `data/oneorder_mac`, from the config | folders |
 
 ## Troubleshooting

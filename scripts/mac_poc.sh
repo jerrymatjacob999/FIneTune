@@ -10,6 +10,14 @@
 #   scripts/mac_poc.sh eval                  6. score the fine-tuned model, compare with baseline
 #   scripts/mac_poc.sh compare                  (print the comparison again)
 #   scripts/mac_poc.sh stop                     (from another window: stop a stuck step)
+#
+# Same steps with Apple MLX instead of PyTorch for training (often faster on a Mac);
+# data and baseline are shared, scoring still uses PyTorch on the merged model:
+#   scripts/mac_poc.sh mlx-setup             install MLX into .venv (once)
+#   scripts/mac_poc.sh mlx-speedtest         3 training steps -> estimated full training time
+#   scripts/mac_poc.sh mlx-train             full training (rerun to resume)
+#   scripts/mac_poc.sh mlx-eval              merge, score, compare with baseline
+#   scripts/mac_poc.sh mlx-ask [ORDER.json]  ask the MLX-trained model
 #   scripts/mac_poc.sh ask [ORDER.json]      7. ask your model questions about an order
 #
 # Settings (environment variables, all optional):
@@ -21,6 +29,8 @@
 #   MAX_CHARS   characters per training conversation (16000, ~5.5k tokens)
 #   EVAL_LIMIT  questions in the all-task evaluation sample (150)
 #   TRAIN_ARGS  extra config overrides, e.g. "training.num_train_epochs=1"
+#   MLX_MODEL   MLX model to train instead of the base model, e.g. a 4-bit one:
+#               mlx-community/Qwen2.5-1.5B-Instruct-4bit (with CONFIG=configs/mac-poc-1.5b.yaml)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,6 +41,7 @@ MAX_CHARS=${MAX_CHARS:-16000}
 EVAL_LIMIT=${EVAL_LIMIT:-150}
 TRAIN_ARGS=${TRAIN_ARGS:-}
 if [[ -n "${BASE_MODEL:-}" ]]; then TRAIN_ARGS="model.name_or_path=$BASE_MODEL $TRAIN_ARGS"; fi
+if [[ -n "${MLX_MODEL:-}" ]]; then TRAIN_ARGS="mlx.model=$MLX_MODEL $TRAIN_ARGS"; fi
 CORE_TASKS="diag_outcome diag_summary oo_passengers oo_itinerary oo_tickets oo_payments
 ver_state_at ver_status_history svc_segment_impact svc_lookup"
 
@@ -182,38 +193,94 @@ def load(name):
     return json.loads(p.read_text()) if p.exists() else {}
 def cell(v):
     return f"{v:8.2f}" if isinstance(v, (int, float)) else "       -"
-bd, td = load("eval_baseline_diag").get("diagnosis", {}), load("eval_tuned_diag").get("diagnosis", {})
-title = f"Diagnosis (n={td.get('n', bd.get('n', '?'))})"
-print(f"{title:26s}{'base':>8s}{'tuned':>8s}")
+# columns: base model, PyTorch-trained ("tuned"), MLX-trained ("mlx"), when present
+cols = [(n, p) for n, p in (("base", "eval_baseline"), ("tuned", "eval_tuned"), ("mlx", "eval_mlx"))
+        if (out / f"{p}_diag" / "metrics.json").exists() or n == "base"]
+diag = {n: load(f"{p}_diag").get("diagnosis", {}) for n, p in cols}
+sample = {n: load(f"{p}_sample") for n, p in cols}
+n_diag = next((d["n"] for d in diag.values() if d.get("n")), "?")
+title = f"Diagnosis (n={n_diag})"
+print(f"{title:26s}" + "".join(f"{n:>8s}" for n, _ in cols))
 for key in ("outcome_accuracy", "category_accuracy", "scenario_id_accuracy"):
-    print(f"  {key:24s}{cell(bd.get(key))}{cell(td.get(key))}")
-bs, ts = load("eval_baseline_sample"), load("eval_tuned_sample")
-tasks = sorted(set(bs.get("by_task", {})) | set(ts.get("by_task", {})))
+    print(f"  {key:24s}" + "".join(cell(diag[n].get(key)) for n, _ in cols))
+tasks = sorted({t for m in sample.values() for t in m.get("by_task", {})})
 if tasks:
-    print(f"\n{'All-task sample (exact)':26s}{'base':>8s}{'tuned':>8s}    (f1 base / tuned)")
+    print(f"\n{'All-task sample (exact)':26s}" + "".join(f"{n:>8s}" for n, _ in cols)
+          + "    (f1: " + " / ".join(n for n, _ in cols) + ")")
     for t in tasks:
-        b, n = bs.get("by_task", {}).get(t, {}), ts.get("by_task", {}).get(t, {})
-        print(f"  {t:24s}{cell(b.get('exact'))}{cell(n.get('exact'))}"
-              f"    ({cell(b.get('f1')).strip()} / {cell(n.get('f1')).strip()})")
-if not bd:
+        row = [sample[n].get("by_task", {}).get(t, {}) for n, _ in cols]
+        print(f"  {t:24s}" + "".join(cell(r.get("exact")) for r in row)
+              + "    (" + " / ".join(cell(r.get("f1")).strip() for r in row) + ")")
+if not diag["base"]:
     print("\n(run 'baseline' to fill in the base column)")
-print(f"\nPredictions to read through: {out}/eval_tuned_sample/predictions.jsonl")
+last = cols[-1][1]
+print(f"\nPredictions to read through: {out}/{last}_sample/predictions.jsonl")
 PY
 }
 
-cmd_ask() {
-  need_adapter
+cmd_ask() {  # cmd_ask [MODEL ADAPTER] [ORDER.json]: PyTorch adapter by default
+  local model adapter
+  if [[ "${1:-}" == "$OUT_DIR/mlx_fused" ]]; then
+    model=$1; adapter=""; shift 2
+    [[ -d "$model" ]] || { echo "No merged MLX model in $model - run: $0 mlx-eval"; exit 1; }
+  else
+    need_adapter
+    model=$(base_model); adapter="$OUT_DIR/final"
+  fi
   local order=${1:-}
   if [[ -z "$order" ]]; then  # default: the first held-out test order
     order=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["test"][0])' "$DATA_DIR/split_orders.json")
     order="$RAW_DIR/orders/$order"
     echo "No order given; using held-out test order $order"
   fi
-  python -m finetune.airline.ask --base "$(base_model)" --adapter "$OUT_DIR/final" --order "$order"
+  python -m finetune.airline.ask --base "$model" ${adapter:+--adapter "$adapter"} --order "$order"
+}
+
+cmd_mlx_setup() {
+  if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
+    echo "MLX needs an Apple Silicon Mac."; exit 1
+  fi
+  [[ -n "${VIRTUAL_ENV:-}" ]] || { echo "Run '$0 setup' first."; exit 1; }
+  say "Installing MLX into .venv"
+  pip install -e ".[mlx]"
+  python -c 'import mlx.core as mx; print("MLX", mx.__version__, "| device:", mx.default_device())'
+}
+
+need_mlx() {
+  python -c 'import mlx_lm' 2>/dev/null || { echo "MLX is not installed - run: $0 mlx-setup"; exit 1; }
+}
+
+cmd_mlx_speedtest() {
+  need_data; need_mlx
+  say "MLX speed test: ${STEPS:-3} training steps (no evaluation)"
+  # shellcheck disable=SC2086
+  keep_awake python -m finetune.mlx_train --config "$CONFIG" --max-steps "${STEPS:-3}" --no-eval \
+    --set "training.output_dir=$OUT_DIR-speedtest" $TRAIN_ARGS
+}
+
+cmd_mlx_train() {
+  need_data; need_mlx
+  say "MLX training (resumes from the last checkpoint if a previous run was stopped)"
+  # shellcheck disable=SC2086
+  keep_awake python -m finetune.mlx_train --config "$CONFIG" --resume \
+    --set "training.output_dir=$OUT_DIR" $TRAIN_ARGS
+}
+
+cmd_mlx_eval() {
+  need_data; need_mlx
+  [[ -f "$OUT_DIR/mlx/adapters.safetensors" ]] || { echo "No MLX adapter in $OUT_DIR/mlx - run: $0 mlx-train"; exit 1; }
+  say "Merging the MLX adapter into the base model ($OUT_DIR/mlx_fused)"
+  rm -rf "$OUT_DIR/mlx_fused"
+  # shellcheck disable=SC2086
+  python -m finetune.mlx_train --config "$CONFIG" --fuse "$OUT_DIR/mlx_fused" \
+    --set "training.output_dir=$OUT_DIR" $TRAIN_ARGS
+  say "Scoring the MLX-trained model (the 'after' numbers)"
+  BASE_MODEL="$OUT_DIR/mlx_fused" keep_awake score eval_mlx
+  compare
 }
 
 cmd_stop() {
-  local pattern="finetune\.(train|airline\.)"
+  local pattern="finetune\.(train|mlx_train|airline\.)"
   if ! pgrep -f "$pattern" >/dev/null; then echo "Nothing running."; return; fi
   pgrep -fl "$pattern"
   pkill -INT -f "$pattern" || true          # like Ctrl-C: lets training stop cleanly
@@ -236,6 +303,11 @@ case "${1:-}" in
   eval) cmd_eval ;;
   compare) compare ;;
   stop) cmd_stop ;;
+  mlx-setup) cmd_mlx_setup ;;
+  mlx-speedtest) cmd_mlx_speedtest ;;
+  mlx-train) cmd_mlx_train ;;
+  mlx-eval) cmd_mlx_eval ;;
+  mlx-ask) shift; cmd_ask "$OUT_DIR/mlx_fused" "" "$@" ;;
   ask) shift; cmd_ask "$@" ;;
   *) sed -n '2,23p' "$0"; exit 1 ;;
 esac

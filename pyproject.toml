@@ -18,6 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mlx = ["mlx-lm>=0.28"]  # Apple Silicon Macs: python -m finetune.mlx_train
 quant = ["bitsandbytes>=0.43"]
 dev = ["pytest>=8.0", "ruff>=0.5"]
 

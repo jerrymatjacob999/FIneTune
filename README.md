@@ -49,6 +49,9 @@ scripts/mac_poc.sh train && scripts/mac_poc.sh eval
 scripts/mac_poc.sh ask
 ```
 
+The same steps can train with Apple MLX instead of PyTorch (`mlx-setup`, `mlx-speedtest`,
+`mlx-train`, `mlx-eval`, `mlx-ask`), which is often faster on a Mac.
+
 To try the whole pipeline without real data, generate synthetic orders first
 (`airline-synth --n 1000 --out data/synthetic/orders.jsonl`) and build with
 `--input data/synthetic/orders.jsonl`.
@@ -130,6 +133,7 @@ src/finetune/
   device.py            accelerator selection (NVIDIA GPU, Apple Silicon GPU, CPU)
   model.py             model/tokenizer loading, 4-bit quantization, LoRA
   train.py             training entry point (answer-only logits, resume, speed estimate)
+  mlx_train.py         the same LoRA training with Apple MLX, plus merging for evaluation
   evaluate.py          loss/perplexity evaluation
   inference.py         generation and adapter merging
   airline/
