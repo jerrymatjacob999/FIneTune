@@ -197,6 +197,19 @@ The MLX code was tested with MLX's Linux (CPU) edition: training, resume, 4-bit 
 merging and scoring. It has not yet run on a Mac GPU, so the first `mlx-speedtest` on your
 Mac is the first real speed measurement.
 
+## Use the model in other apps (Order Experience Scoring)
+
+`scripts/mac_poc.sh serve` runs the MLX-trained model as a local, OpenAI-compatible API at
+`http://localhost:8090/v1` (model id `default_model`). Leave the window open while it's in
+use; Ctrl-C stops it. `PORT=9000 scripts/mac_poc.sh serve` uses another port.
+
+[Order Experience Scoring](https://github.com/jerrymatjacob999/My-Projects/tree/main/order-experience-scoring)
+lists it as a provider: **Settings → Provider → Fine-tuned airline model (local, from
+FIneTune)**, or `node cli/score.mjs --provider finetuned order.json`. That app asks for a
+different task from the one trained here: a strict JSON experience score with an impact and
+evidence for every event. Until the model is trained on scoring examples, expect it to often
+fail to return a valid score.
+
 ## Settings
 
 The script takes optional environment variables, for example:
@@ -215,6 +228,7 @@ EVAL_LIMIT=50 scripts/mac_poc.sh eval                               # quicker sc
 | `TRAIN_ARGS` | | extra config overrides, `key=value` separated by spaces |
 | `MLX_MODEL` | the base model | MLX model to train with the `mlx-*` commands, e.g. a 4-bit one |
 | `STEPS` | `3` | steps in `mlx-speedtest` |
+| `PORT` | `8090` | port for `serve` |
 | `RAW_DIR`, `DATA_DIR`, `OUT_DIR` | `data/raw/...`, `data/oneorder_mac`, from the config | folders |
 
 ## Troubleshooting

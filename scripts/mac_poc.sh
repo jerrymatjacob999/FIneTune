@@ -8,6 +8,7 @@
 #   scripts/mac_poc.sh speedtest             4. 10 training steps -> estimated full training time
 #   scripts/mac_poc.sh train                 5. full training (hours; rerun to resume)
 #   scripts/mac_poc.sh eval                  6. score the fine-tuned model, compare with baseline
+#   scripts/mac_poc.sh ask [ORDER.json]      7. ask your model questions about an order
 #   scripts/mac_poc.sh compare                  (print the comparison again)
 #   scripts/mac_poc.sh stop                     (from another window: stop a stuck step)
 #
@@ -18,7 +19,9 @@
 #   scripts/mac_poc.sh mlx-train             full training (rerun to resume)
 #   scripts/mac_poc.sh mlx-eval              merge, score, compare with baseline
 #   scripts/mac_poc.sh mlx-ask [ORDER.json]  ask the MLX-trained model
-#   scripts/mac_poc.sh ask [ORDER.json]      7. ask your model questions about an order
+#   scripts/mac_poc.sh serve                 run the MLX-trained model as a local API
+#                                            (http://localhost:8090/v1, OpenAI-compatible) for
+#                                            other apps, e.g. Order Experience Scoring
 #
 # Settings (environment variables, all optional):
 #   CONFIG      training config            (configs/mac-poc-0.5b.yaml; larger: mac-poc-1.5b.yaml)
@@ -236,6 +239,18 @@ cmd_ask() {  # cmd_ask [MODEL ADAPTER] [ORDER.json]: PyTorch adapter by default
   python -m finetune.airline.ask --base "$model" ${adapter:+--adapter "$adapter"} --order "$order"
 }
 
+cmd_serve() {
+  need_mlx
+  local adapter="$OUT_DIR/mlx" port=${PORT:-8090} model
+  [[ -f "$adapter/adapters.safetensors" ]] || { echo "No MLX adapter in $adapter - run: $0 mlx-train"; exit 1; }
+  model=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["model"])' "$adapter/adapter_config.json")
+  say "Serving $model + the adapter in $adapter"
+  echo "API: http://localhost:$port/v1 (OpenAI-compatible; model id: default_model)."
+  echo "In Order Experience Scoring: Settings > Provider > Fine-tuned airline model."
+  echo "Leave this window open while you use it; Ctrl-C stops the server."
+  keep_awake python -m mlx_lm server --model "$model" --adapter-path "$adapter" --port "$port"
+}
+
 cmd_mlx_setup() {
   if [[ "$(uname -s)" != "Darwin" || "$(uname -m)" != "arm64" ]]; then
     echo "MLX needs an Apple Silicon Mac."; exit 1
@@ -308,6 +323,7 @@ case "${1:-}" in
   mlx-train) cmd_mlx_train ;;
   mlx-eval) cmd_mlx_eval ;;
   mlx-ask) shift; cmd_ask "$OUT_DIR/mlx_fused" "" "$@" ;;
+  serve) cmd_serve ;;
   ask) shift; cmd_ask "$@" ;;
-  *) sed -n '2,23p' "$0"; exit 1 ;;
+  *) sed -n '2,36p' "$0"; exit 1 ;;
 esac
