@@ -279,6 +279,12 @@ EVAL_LIMIT=50 scripts/mac_poc.sh eval                               # quicker sc
 
 ## Troubleshooting
 
+**The model server stops with `MPI found but it does not appear to be Open MPI`** and
+`Abort trap: 6`: at start-up MLX probes for a library for multi-machine work (MPI), finds
+the one Anaconda installed (MPICH), which it doesn't support, and aborts. `serve`,
+`scoring-serve` and `scoring-eval` start the server through `finetune.mlx_serve`, which keeps
+it to this one machine without that probe. `git pull` to get it.
+
 **Out of memory, or very slow** (`MPS backend out of memory`, or Activity Monitor's Memory tab
 shows red memory pressure or several GB of swap during the speed test): close other large
 apps (browsers with many tabs, Docker) and test again. If it still swaps with the 0.5B

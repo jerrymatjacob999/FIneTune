@@ -283,7 +283,7 @@ cmd_serve() {
   echo "API: http://localhost:$PORT/v1 (OpenAI-compatible; model id: default_model)."
   echo "In Order Experience Scoring: Settings > Provider > Fine-tuned airline model."
   echo "Leave this window open while you use it; Ctrl-C stops the server."
-  keep_awake python -m mlx_lm server --model "$model" --adapter-path "$OUT_DIR/mlx" --port "$PORT"
+  keep_awake python -m finetune.mlx_serve --model "$model" --adapter-path "$OUT_DIR/mlx" --port "$PORT"
 }
 
 need_app() {
@@ -323,7 +323,7 @@ cmd_scoring_eval() {
   model=$(adapter_base)
   n=$(($(wc -l < "$SCORING_DIR/test_index.csv") - 1))
   say "Starting the model server ($model + $OUT_DIR/mlx; log: $out/server.log)"
-  python -m mlx_lm server --model "$model" --adapter-path "$OUT_DIR/mlx" --port "$PORT" \
+  python -m finetune.mlx_serve --model "$model" --adapter-path "$OUT_DIR/mlx" --port "$PORT" \
     > "$out/server.log" 2>&1 &
   SERVER_PID=$!
   trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
@@ -398,7 +398,7 @@ cmd_mlx_eval() {
 }
 
 cmd_stop() {
-  local pattern="finetune\.(train|mlx_train|airline\.)"
+  local pattern="finetune\.(train|mlx_train|mlx_serve|airline\.)"
   if ! pgrep -f "$pattern" >/dev/null; then echo "Nothing running."; return; fi
   pgrep -fl "$pattern"
   pkill -INT -f "$pattern" || true          # like Ctrl-C: lets training stop cleanly
