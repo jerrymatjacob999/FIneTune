@@ -251,8 +251,41 @@ test orders through it, scores the same orders with the app's rule-based scorer,
 - **Score drift**: average points between the model and the rule-based scorer (aim: under 5).
 - **Grounding**: cited evidence that really exists on the order (aim: 100%).
 
-**Next step (paid):** answers written by Claude instead of the rules, so the model learns
-judgment the rules don't have. Roughly $3-6 for all training orders with Claude Haiku 5.5.
+### Stage 2: Claude writes the answers (paid, ~$2)
+
+Trained on the rules' answers, the model scores exactly like the rule-based scorer, so it
+inherits its blind spots. With `TEACHER=claude`, Claude scores the 903 training and
+validation orders through the app's own engine. The model then learns from Claude's answers,
+including its judgment where the facts call for moving away from the reference impact. The
+test orders are never sent to Claude.
+
+You need an Anthropic API key (https://console.anthropic.com, API keys). The app reads it
+from `ANTHROPIC_API_KEY`. Then, in one Terminal window:
+
+```bash
+export TEACHER=claude                      # every scoring-* command below uses Claude's data
+export ANTHROPIC_API_KEY=...               # stays in this window only
+scripts/mac_poc.sh scoring-data            # shows the cost estimate and asks before paying
+scripts/mac_poc.sh scoring-speedtest
+scripts/mac_poc.sh scoring-train
+scripts/mac_poc.sh scoring-eval
+scripts/mac_poc.sh scoring-serve
+```
+
+- **Cost.** With Claude Haiku 5.5 at effort `high`, the estimate is ~$2.16 for 903 orders
+  ($0.10 / $0.50 per million input / output tokens). Spending stops at `BUDGET_USD` (default
+  `5`). Other models: `TEACHER_MODEL=claude-sonnet-5-6` (~$30 at `TEACHER_EFFORT=medium`) or
+  `claude-opus-5-6` (~$59; needs 30-day data retention on your Anthropic account).
+- **Interruptions.** Each answer is saved in `data/scoring_claude_mac/teacher_answers.jsonl`.
+  A rerun pays only for orders still without one.
+- **Quality check before training.** `scoring-data` prints how many answers score below 70
+  for failed and for control orders. Most failed orders should be below 70 and most controls
+  at 70 or above.
+- **Separate folders.** The data goes to `data/scoring_claude_mac` and the model to
+  `outputs/mac-poc-0.5b-scoring-claude`, so the rules-trained model stays. Leave out
+  `TEACHER` (or open a new window) to use the rules-trained one again.
+- **What's sent.** Each training order goes to Anthropic's API with names, e-mail addresses,
+  order and ticket numbers replaced by placeholders, as when the app scores with Claude.
 
 ## Settings
 
@@ -274,7 +307,11 @@ EVAL_LIMIT=50 scripts/mac_poc.sh eval                               # quicker sc
 | `STEPS` | `3` | steps in `mlx-speedtest` |
 | `PORT` | `8090` | port for `serve`, `scoring-serve` and `scoring-eval` |
 | `SCORING_APP` | `../My-Projects/order-experience-scoring` | the scoring app (for `scoring-data`, `scoring-eval`) |
-| `SCORING_DIR` | `data/scoring_mac` | scoring dataset |
+| `SCORING_DIR` | `data/scoring_mac` (`data/scoring_claude_mac` with `TEACHER=claude`) | scoring dataset |
+| `TEACHER` | `rules` | who writes the scoring answers: `rules` or `claude` |
+| `TEACHER_MODEL`, `TEACHER_EFFORT` | `claude-haiku-5-5`, `high` | Claude model and effort for `TEACHER=claude` |
+| `BUDGET_USD` | `5` | stop paying for Claude answers past this |
+| `TEACHER_BASE_URL` | Anthropic's API | a company gateway for the Anthropic API |
 | `RAW_DIR`, `DATA_DIR`, `OUT_DIR` | `data/raw/...`, `data/oneorder_mac`, from the config | folders |
 
 ## Troubleshooting

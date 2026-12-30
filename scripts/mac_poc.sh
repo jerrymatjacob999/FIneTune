@@ -31,6 +31,10 @@
 #   scripts/mac_poc.sh scoring-eval          score the held-out test orders in the app, compare
 #                                            with the app's rule-based scorer
 #   scripts/mac_poc.sh scoring-serve         serve the scoring model for the app
+# The answers it learns come from the app's rule-based scorer (free). With TEACHER=claude Claude
+# writes them instead (paid, ~$2 with Claude Haiku 5.5; needs ANTHROPIC_API_KEY); it then uses
+# its own folders, so the rules-trained model stays. Set it for every scoring-* command:
+#   export TEACHER=claude
 #
 # Settings (environment variables, all optional):
 #   CONFIG      training config            (configs/mac-poc-0.5b.yaml; larger: mac-poc-1.5b.yaml)
@@ -46,14 +50,29 @@
 #   SCORING_APP the Order Experience Scoring folder (../My-Projects/order-experience-scoring)
 #   SCORING_DIR scoring dataset            (data/scoring_mac)
 #   PORT        port for serve and scoring-eval (8090)
+#   TEACHER     rules or claude              (rules)
+#   TEACHER_MODEL, TEACHER_EFFORT  Claude model and effort (claude-haiku-5-5, high)
+#   BUDGET_USD  stop paying for Claude answers past this (5)
+#   TEACHER_BASE_URL  Anthropic API address, for a company gateway (https://api.anthropic.com)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 case "${1:-}" in scoring-*) CONFIG=${CONFIG:-configs/mac-poc-0.5b-scoring.yaml} ;; esac
 CONFIG=${CONFIG:-configs/mac-poc-0.5b.yaml}
 SCORING_APP=${SCORING_APP:-../My-Projects/order-experience-scoring}
-SCORING_DIR=${SCORING_DIR:-data/scoring_mac}
+TEACHER=${TEACHER:-rules}
+case "$TEACHER" in
+  rules) SCORING_DIR=${SCORING_DIR:-data/scoring_mac} ;;
+  claude) SCORING_DIR=${SCORING_DIR:-data/scoring_claude_mac} ;;
+  *) echo "TEACHER must be rules or claude (got '$TEACHER')"; exit 1 ;;
+esac
+TEACHER_MODEL=${TEACHER_MODEL:-claude-haiku-5-5}
+TEACHER_EFFORT=${TEACHER_EFFORT:-high}
+BUDGET_USD=${BUDGET_USD:-5}
 PORT=${PORT:-8090}
+case "${1:-}" in
+  scoring-*) TRAIN_ARGS="data.train_file=$SCORING_DIR/train.jsonl data.eval_file=$SCORING_DIR/val.jsonl ${TRAIN_ARGS:-}" ;;
+esac
 RAW_DIR=${RAW_DIR:-data/raw/order_histories_1000}
 DATA_DIR=${DATA_DIR:-data/oneorder_mac}
 MAX_CHARS=${MAX_CHARS:-16000}
@@ -81,7 +100,7 @@ for key in sys.argv[2].split("."):
 print(value)' "$CONFIG" "$1"
 }
 # (before `setup` has installed Python packages this can fail; setup doesn't need OUT_DIR)
-OUT_DIR=${OUT_DIR:-$(config_value training.output_dir 2>/dev/null || echo outputs/mac-poc)}
+OUT_DIR=${OUT_DIR:-$(config_value training.output_dir 2>/dev/null || echo outputs/mac-poc)$([[ "$TEACHER" == claude && "${1:-}" == scoring-* ]] && echo -claude)}
 base_model() {
   if [[ -n "${BASE_MODEL:-}" ]]; then echo "$BASE_MODEL"; return; fi
   config_value model.name_or_path
@@ -97,12 +116,15 @@ keep_awake() {  # a sleeping Mac stops training: keep it awake until this script
 need_data() {
   [[ -f "$DATA_DIR/train.jsonl" ]] || { echo "No dataset in $DATA_DIR - run: $0 data ORDERS.zip"; exit 1; }
 }
-need_train_data() {  # the training file named in CONFIG
+need_train_data() {  # the training file named in CONFIG (scoring-*: in SCORING_DIR)
   local f
-  f=$(config_value data.train_file)
+  case "${COMMAND:-}" in
+    scoring-*) f="$SCORING_DIR/train.jsonl" ;;
+    *) f=$(config_value data.train_file) ;;
+  esac
   [[ -f "$f" ]] && return
   case "$f" in
-    "$SCORING_DIR"/*) echo "No scoring dataset in $f - run: $0 scoring-data" ;;
+    "$SCORING_DIR"/*) echo "No scoring dataset in $f - run: $0 scoring-data (TEACHER=$TEACHER)" ;;
     *) echo "No dataset in $f - run: $0 data ORDERS.zip" ;;
   esac
   exit 1
@@ -299,9 +321,30 @@ need_app() {
 cmd_scoring_data() {
   need_app
   [[ -f "$DATA_DIR/split_orders.json" ]] || { echo "No $DATA_DIR/split_orders.json - run: $0 data ORDERS.zip"; exit 1; }
-  say "Scoring examples from $RAW_DIR (same train/validation/test orders as $DATA_DIR)"
-  node "$SCORING_APP/eval/export-training.mjs" --data "$(abspath "$RAW_DIR")" \
-    --splits "$(abspath "$DATA_DIR/split_orders.json")" --out "$(abspath "$SCORING_DIR")"
+  local export_args=(--data "$(abspath "$RAW_DIR")" --splits "$(abspath "$DATA_DIR/split_orders.json")"
+    --out "$(abspath "$SCORING_DIR")")
+  if [[ "$TEACHER" == claude ]]; then
+    if [[ -z "${ANTHROPIC_API_KEY:-}${LLM_API_KEY:-}" ]]; then
+      echo "TEACHER=claude needs an Anthropic API key in ANTHROPIC_API_KEY."
+      echo "Create one at https://console.anthropic.com (API keys), then in this window:"
+      echo "  export ANTHROPIC_API_KEY=...   (it stays in this window only)"
+      exit 1
+    fi
+    export_args+=(--teacher claude --model "$TEACHER_MODEL" --effort "$TEACHER_EFFORT")
+    [[ -n "${TEACHER_BASE_URL:-}" ]] && export_args+=(--base-url "$TEACHER_BASE_URL")
+    say "Claude ($TEACHER_MODEL, effort $TEACHER_EFFORT) writes the answers for the training orders"
+    (cd "$SCORING_APP" && node eval/export-training.mjs "${export_args[@]}" --estimate)
+    echo "Spending stops at \$$BUDGET_USD (BUDGET_USD). Saved answers are never paid for twice."
+    if [[ "${YES:-}" != 1 ]]; then
+      [[ -t 0 ]] || { echo "Re-run with YES=1 to start."; exit 1; }
+      read -r -p "Start? [y/N] " reply
+      [[ "$reply" == [yY]* ]] || { echo "Nothing was sent."; exit 0; }
+    fi
+    export_args+=(--yes --budget-usd "$BUDGET_USD")
+  else
+    say "Scoring examples from $RAW_DIR (same train/validation/test orders as $DATA_DIR)"
+  fi
+  (cd "$SCORING_APP" && keep_awake node eval/export-training.mjs "${export_args[@]}")
   say "Mixing in 20% of the order-question examples, so the model keeps what it learned"
   python -m finetune.airline.experience_data --dir "$SCORING_DIR" --mix "$DATA_DIR/train.jsonl" \
     --mix-fraction 0.2
@@ -412,6 +455,7 @@ cmd_stop() {
   pgrep -f "$pattern" >/dev/null && echo "Could not stop it - restart the Mac." || echo "Stopped."
 }
 
+COMMAND=${1:-}
 case "${1:-}" in
   setup) cmd_setup ;;
   data) shift; cmd_data "$@" ;;
@@ -433,5 +477,5 @@ case "${1:-}" in
   scoring-eval) cmd_scoring_eval ;;
   scoring-serve) cmd_serve scoring-train ;;
   ask) shift; cmd_ask "$@" ;;
-  *) sed -n '2,49p' "$0"; exit 1 ;;
+  *) sed -n '2,59p' "$0"; exit 1 ;;
 esac
