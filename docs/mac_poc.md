@@ -287,6 +287,45 @@ scripts/mac_poc.sh scoring-serve
 - **What's sent.** Each training order goes to Anthropic's API with names, e-mail addresses,
   order and ticket numbers replaced by placeholders, as when the app scores with Claude.
 
+In practice stage 2 changed little: the app's prompt tells the model to use the rule-based
+reference impact for each event and move at most 3 points from it, so Claude's answers stayed
+close to the rules'.
+
+### Stage 3: learned from outcomes, no rule-based scores (paid, ~$2)
+
+Here the model learns the scoring from what is known about each training order: whether it
+went wrong for the customer (FAILURE) or was handled well (CONTROL), the kind of problem, and
+the score range that outcome calls for (the scenario's tier in the app's
+`eval/config/expectations.json`, e.g. moderate failure 45-69, handled well 70-90).
+
+- **No rule-based scores anywhere.** Neither the training answers nor the prompt contain the
+  app's rule-based scores. The model's prompt says to judge each event from its facts.
+- **Claude writes the explanations.** Claude Haiku 5.5 scores each training order with the
+  same no-reference prompt, plus a note with the order's known outcome. The note goes only to
+  Claude, never into the training data. If Claude's points miss the range, they are scaled
+  into it, keeping which events matter most (`scoring-data` prints how many). Answers more
+  than 3 times off are left out.
+- **What stays in code:** reading the order into events (the extractor), and the checks that
+  every cited fact exists in the order and that the score adds up. The rule-based scorer is
+  only used as a yardstick in `scoring-eval`.
+
+```bash
+export TEACHER=outcome                     # every scoring-* command below uses this mode
+export ANTHROPIC_API_KEY=...               # stays in this window only
+scripts/mac_poc.sh scoring-data            # shows the cost estimate and asks before paying
+scripts/mac_poc.sh scoring-train
+scripts/mac_poc.sh scoring-eval
+scripts/mac_poc.sh scoring-serve
+```
+
+In the app, pick **Fine-tuned airline model, learned from outcomes**: that sends the prompt
+this model was trained on, without reference scores. The data goes to
+`data/scoring_outcome_mac` and the model to `outputs/mac-poc-0.5b-scoring-outcome`.
+
+The outcomes here come from a synthetic dataset, so the model learns its patterns. For real
+orders, the same approach needs real outcomes as labels, such as complaints, refund claims,
+survey scores or agents' reviews.
+
 ## Settings
 
 The script takes optional environment variables, for example:
@@ -307,8 +346,8 @@ EVAL_LIMIT=50 scripts/mac_poc.sh eval                               # quicker sc
 | `STEPS` | `3` | steps in `mlx-speedtest` |
 | `PORT` | `8090` | port for `serve`, `scoring-serve` and `scoring-eval` |
 | `SCORING_APP` | `../My-Projects/order-experience-scoring` | the scoring app (for `scoring-data`, `scoring-eval`) |
-| `SCORING_DIR` | `data/scoring_mac` (`data/scoring_claude_mac` with `TEACHER=claude`) | scoring dataset |
-| `TEACHER` | `rules` | who writes the scoring answers: `rules` or `claude` |
+| `SCORING_DIR` | `data/scoring_mac` (`data/scoring_<teacher>_mac` with `TEACHER=claude` or `outcome`) | scoring dataset |
+| `TEACHER` | `rules` | who writes the scoring answers: `rules`, `claude` or `outcome` (learned from outcomes) |
 | `TEACHER_MODEL`, `TEACHER_EFFORT` | `claude-haiku-5-5`, `high` | Claude model and effort for `TEACHER=claude` |
 | `BUDGET_USD` | `5` | stop paying for Claude answers past this |
 | `TEACHER_BASE_URL` | Anthropic's API | a company gateway for the Anthropic API |

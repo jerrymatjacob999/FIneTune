@@ -35,6 +35,10 @@
 # writes them instead (paid, ~$2 with Claude Haiku 5.5; needs ANTHROPIC_API_KEY); it then uses
 # its own folders, so the rules-trained model stays. Set it for every scoring-* command:
 #   export TEACHER=claude
+# With TEACHER=outcome the model learns to score from each training order's known outcome
+# instead (bad experience or handled well, and the score range that calls for); no rule-based
+# scores go into its training or its prompt. Claude Haiku 5.5 writes the explanations (paid,
+# ~$2; needs ANTHROPIC_API_KEY). In the app, pick "Fine-tuned airline model, learned from outcomes".
 #
 # Settings (environment variables, all optional):
 #   CONFIG      training config            (configs/mac-poc-0.5b.yaml; larger: mac-poc-1.5b.yaml)
@@ -50,7 +54,7 @@
 #   SCORING_APP the Order Experience Scoring folder (../My-Projects/order-experience-scoring)
 #   SCORING_DIR scoring dataset            (data/scoring_mac)
 #   PORT        port for serve and scoring-eval (8090)
-#   TEACHER     rules or claude              (rules)
+#   TEACHER     rules, claude or outcome     (rules)
 #   TEACHER_MODEL, TEACHER_EFFORT  Claude model and effort (claude-haiku-5-5, high)
 #   BUDGET_USD  stop paying for Claude answers past this (5)
 #   TEACHER_BASE_URL  Anthropic API address, for a company gateway (https://api.anthropic.com)
@@ -64,7 +68,8 @@ TEACHER=${TEACHER:-rules}
 case "$TEACHER" in
   rules) SCORING_DIR=${SCORING_DIR:-data/scoring_mac} ;;
   claude) SCORING_DIR=${SCORING_DIR:-data/scoring_claude_mac} ;;
-  *) echo "TEACHER must be rules or claude (got '$TEACHER')"; exit 1 ;;
+  outcome) SCORING_DIR=${SCORING_DIR:-data/scoring_outcome_mac} ;;
+  *) echo "TEACHER must be rules, claude or outcome (got '$TEACHER')"; exit 1 ;;
 esac
 TEACHER_MODEL=${TEACHER_MODEL:-claude-haiku-5-5}
 TEACHER_EFFORT=${TEACHER_EFFORT:-high}
@@ -100,7 +105,7 @@ for key in sys.argv[2].split("."):
 print(value)' "$CONFIG" "$1"
 }
 # (before `setup` has installed Python packages this can fail; setup doesn't need OUT_DIR)
-OUT_DIR=${OUT_DIR:-$(config_value training.output_dir 2>/dev/null || echo outputs/mac-poc)$([[ "$TEACHER" == claude && "${1:-}" == scoring-* ]] && echo -claude)}
+OUT_DIR=${OUT_DIR:-$(config_value training.output_dir 2>/dev/null || echo outputs/mac-poc)$([[ "$TEACHER" != rules && "${1:-}" == scoring-* ]] && echo "-$TEACHER" || true)}
 base_model() {
   if [[ -n "${BASE_MODEL:-}" ]]; then echo "$BASE_MODEL"; return; fi
   config_value model.name_or_path
@@ -303,7 +308,11 @@ cmd_serve() {
   model=$(adapter_base)
   say "Serving $model + the adapter in $OUT_DIR/mlx"
   echo "API: http://localhost:$PORT/v1 (OpenAI-compatible; model id: default_model)."
-  echo "In Order Experience Scoring: Settings > Provider > Fine-tuned airline model."
+  if [[ "$TEACHER" == outcome ]]; then
+    echo "In Order Experience Scoring: Settings > Provider > Fine-tuned airline model, learned from outcomes."
+  else
+    echo "In Order Experience Scoring: Settings > Provider > Fine-tuned airline model."
+  fi
   echo "Leave this window open while you use it; Ctrl-C stops the server."
   keep_awake python -m finetune.mlx_serve --model "$model" --adapter-path "$OUT_DIR/mlx" --port "$PORT"
 }
@@ -323,16 +332,20 @@ cmd_scoring_data() {
   [[ -f "$DATA_DIR/split_orders.json" ]] || { echo "No $DATA_DIR/split_orders.json - run: $0 data ORDERS.zip"; exit 1; }
   local export_args=(--data "$(abspath "$RAW_DIR")" --splits "$(abspath "$DATA_DIR/split_orders.json")"
     --out "$(abspath "$SCORING_DIR")")
-  if [[ "$TEACHER" == claude ]]; then
+  if [[ "$TEACHER" == claude || "$TEACHER" == outcome ]]; then
     if [[ -z "${ANTHROPIC_API_KEY:-}${LLM_API_KEY:-}" ]]; then
-      echo "TEACHER=claude needs an Anthropic API key in ANTHROPIC_API_KEY."
+      echo "TEACHER=$TEACHER needs an Anthropic API key in ANTHROPIC_API_KEY."
       echo "Create one at https://console.anthropic.com (API keys), then in this window:"
       echo "  export ANTHROPIC_API_KEY=...   (it stays in this window only)"
       exit 1
     fi
-    export_args+=(--teacher claude --model "$TEACHER_MODEL" --effort "$TEACHER_EFFORT")
+    export_args+=(--teacher "$TEACHER" --model "$TEACHER_MODEL" --effort "$TEACHER_EFFORT")
     [[ -n "${TEACHER_BASE_URL:-}" ]] && export_args+=(--base-url "$TEACHER_BASE_URL")
-    say "Claude ($TEACHER_MODEL, effort $TEACHER_EFFORT) writes the answers for the training orders"
+    if [[ "$TEACHER" == outcome ]]; then
+      say "Claude ($TEACHER_MODEL, effort $TEACHER_EFFORT) explains each training order's known outcome (no rule-based scores)"
+    else
+      say "Claude ($TEACHER_MODEL, effort $TEACHER_EFFORT) writes the answers for the training orders"
+    fi
     (cd "$SCORING_APP" && node eval/export-training.mjs "${export_args[@]}" --estimate)
     echo "Spending stops at \$$BUDGET_USD (BUDGET_USD). Saved answers are never paid for twice."
     if [[ "${YES:-}" != 1 ]]; then
@@ -383,8 +396,10 @@ cmd_scoring_eval() {
       --name "$name" --out "$out/$name.json")
   }
   say "The fine-tuned model scores the $n held-out test orders"
-  keep_awake app_run finetuned --engine finetuned --base-url "http://localhost:$PORT/v1" \
-    --max-tokens 3000 --concurrency 1
+  local engine=finetuned
+  [[ "$TEACHER" == outcome ]] && engine=learned   # the prompt it was trained on: no reference scores
+  keep_awake app_run finetuned --engine "$engine" --base-url "http://localhost:$PORT/v1" \
+    --max-tokens 4000 --concurrency 1
   say "The app's rule-based scorer scores the same orders"
   app_run rules --engine offline
   say "Report"
@@ -477,5 +492,5 @@ case "${1:-}" in
   scoring-eval) cmd_scoring_eval ;;
   scoring-serve) cmd_serve scoring-train ;;
   ask) shift; cmd_ask "$@" ;;
-  *) sed -n '2,59p' "$0"; exit 1 ;;
+  *) sed -n '2,60p' "$0"; exit 1 ;;
 esac
